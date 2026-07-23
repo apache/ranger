@@ -113,6 +113,7 @@ if [ "${action}" == "START" ]; then
 	if [ -z "${logdir}" ]; then 
 	    logdir=${cdir}/logs
 	fi
+	mkdir -p "${logdir}"
 	if [ -z "${USERSYNC_CONF_DIR}" ]; then
 	    USERSYNC_CONF_DIR=${cdir}/conf
 	fi
@@ -127,7 +128,7 @@ if [ "${action}" == "START" ]; then
         fi
     fi
 	SLEEP_TIME_AFTER_START=5
-	nohup java -Dproc_rangerusersync ${JAVA_OPTS} -Duser=rangerusersync -Dhostname=${HOSTNAME} -Dservername=rangerusersync -Dranger.usersync.home=`pwd` -Dlogdir="${logdir}" -Dranger.usersync.log.dir="${RANGER_USERSYNC_LOG_DIR}" -Dlogback.configurationFile=file:${USERSYNC_CONF_DIR}/logback.xml -Djdk.tls.ephemeralDHKeySize=2048 -Dranger.usersync.webapp.dir="${RANGER_USERSYNC_WEBAPP}" -Dranger.usersync.service.host="${HOSTNAME}" -Dcatalina.base=${cdir}/ews -cp "${cp}" org.apache.ranger.authentication.server.RangerUserSyncServer > ${RANGER_USERSYNC_LOG_DIR}/catalina.out 2>&1 &
+	nohup java -Dproc_rangerusersync -Djdk.tls.ephemeralDHKeySize=2048 -Dlogback.configurationFile=file:${USERSYNC_CONF_DIR}/logback.xml ${JAVA_OPTS} -Duser=${USER} -Dhostname=${HOSTNAME} -Dlogdir="${logdir}" -cp "${cp}" org.apache.ranger.usergroupsync.UserSyncService > ${logdir}/usersync.log 2>&1 &
 	VALUE_OF_PID=$!
     echo "Starting Ranger Usersync Service"
     sleep $SLEEP_TIME_AFTER_START

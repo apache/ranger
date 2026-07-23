@@ -118,10 +118,6 @@
 		<value></value>
 	</property>
 	<property>
-		<name>ranger.usersync.passwordvalidator.path</name>
-		<value></value>
-	</property>
-	<property>
 		<name>ranger.usersync.policymanager.baseURL</name>
 		<value></value>
 	</property>
@@ -134,10 +130,6 @@
 		<value></value>
 	</property>
 	<property>
-		<name>ranger.usersync.port</name>
-		<value></value>
-	</property>
-	<property>
 		<name>ranger.usersync.sink.impl.class</name>
 		<value></value>
 	</property>
@@ -147,10 +139,6 @@
 	</property>
 	<property>
 		<name>ranger.usersync.source.impl.class</name>
-		<value></value>
-	</property>
-	<property>
-		<name>ranger.usersync.ssl</name>
 		<value></value>
 	</property>
 	<property>

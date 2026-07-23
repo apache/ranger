@@ -43,7 +43,7 @@ usersyncBaseDirName = 'usersync'
 confBaseDirName = 'conf'
 confDistBaseDirName = 'conf.dist'
 certBaseDirName = 'cert'
-defaultCertFileName = 'unixauthservice.jks'
+defaultCertFileName = 'usersync.jks'
 
 outputFileName = 'ranger-ugsync-site.xml'
 installPropFileName = 'install.properties'
@@ -63,14 +63,10 @@ if RANGER_USERSYNC_HOME is None:
 installTemplateDirName = join(RANGER_USERSYNC_HOME, 'templates')
 confDistDirName = join(RANGER_USERSYNC_HOME, confDistBaseDirName)
 # ugsyncLogFolderName = join(logFolderName, 'usersync')
-nativeAuthFolderName = join(RANGER_USERSYNC_HOME, 'native')
 localConfFolderName = join(RANGER_USERSYNC_HOME, confBaseDirName)
 
-nativeAuthProgramName = join(nativeAuthFolderName, 'credValidator.uexe')
-pamAuthProgramName = join(nativeAuthFolderName, 'pamCredValidator.uexe')
-
 defaultKSPassword = 'UnIx529p'
-defaultDNAME = 'cn=Ranger Usersync Unixauthservice, ST=CA, C=US'
+defaultDNAME = 'cn=rangerusersync,ou=usersync,o=mycompany,c=US'
 
 unixUserProp = 'unix_user'
 unixGroupProp = 'unix_group'
@@ -572,26 +568,6 @@ def main():
                 _safe_chown_chmod(join(root, obj), ownerId, groupId, 0o755)
             for obj in files:
                 _safe_chown_chmod(join(root, obj), ownerId, groupId, 0o750)
-
-    if isfile(nativeAuthProgramName):
-        try:
-                os.chown(nativeAuthProgramName, rootOwnerId, groupId)
-                os.chmod(nativeAuthProgramName, 0o750)
-        except PermissionError:
-                print("WARNING: chmod(4550), chown(%s:%s) failed for Unix Authentication Program (%s) " % ("root", groupName, nativeAuthProgramName))
-    else:
-        print("WARNING: Unix Authentication Program (%s) is not available for setting chmod(4550), chown(%s:%s) " % (
-        nativeAuthProgramName, "root", groupName))
-
-    if isfile(pamAuthProgramName):
-        try:
-                os.chown(pamAuthProgramName, rootOwnerId, groupId)
-                os.chmod(pamAuthProgramName, 0o750)
-        except PermissionError:
-                print("WARNING: chmod(0o750), chown(%s:%s) failed for Unix Authentication Program (%s) " % ("root", groupName, pamAuthProgramName))
-    else:
-        print("WARNING: Unix Authentication Program (%s) is not available for setting chmod(4550), chown(%s:%s) " % (
-        pamAuthProgramName, "root", groupName))
 
     write_env_files("logdir", logFolderName, ENV_LOGDIR_FILE);
     write_env_files("RANGER_USERSYNC_HADOOP_CONF_DIR", hadoop_conf, ENV_HADOOP_CONF_FILE);

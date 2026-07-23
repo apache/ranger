@@ -80,7 +80,7 @@ SYNC_LDAP_BIND_KEYSTOREPATH=`grep '^[ \t]*CRED_KEYSTORE_FILENAME[ \t]*=' ${cdir}
 
 # END Grep configuration properties from install.properties
 # Store POLICY_MGR user password in credential store
-SYNC_POLICY_MGR_ALIAS="policymgr.user.password"
+SYNC_POLICY_MGR_ALIAS="ranger.usersync.policymgr.password"
 SYNC_POLICY_MGR_PASSWORD="rangerusersync"
 SYNC_POLICY_MGR_USERNAME="rangerusersync"
 count=0
@@ -122,26 +122,15 @@ then
         $JAVA_HOME/bin/java -cp "ews/lib/*" org.apache.ranger.credentialapi.buildks create "$SYNC_POLICY_MGR_ALIAS" -value "$SYNC_POLICY_MGR_PASSWORD" -provider jceks://file$SYNC_LDAP_BIND_KEYSTOREPATH
 fi
 
-# Create $INSTALL_DIR/conf/unixauthservice.properties
+# Update ranger-ugsync-site.xml policymgr settings
 
-CFG_FILE="${cdir}/conf/unixauthservice.properties"
-NEW_CFG_FILE=${cdir}/conf/unixauthservice.properties.tmp
+CFG_FILE="${cdir}/conf/ranger-ugsync-site.xml"
 
-if [ -f  ${CFG_FILE}  ]
-then
-    sed \
-    -e "s|^\( *userSync.policyMgrUserName *=\).*|\1 ${SYNC_POLICY_MGR_USERNAME}|" \
-	-e "s|^\( *userSync.policyMgrKeystore *=\).*|\1 ${SYNC_LDAP_BIND_KEYSTOREPATH}|" \
-	-e "s|^\( *userSync.policyMgrAlias *=\).*|\1 ${SYNC_POLICY_MGR_ALIAS}|" \
-	${CFG_FILE} > ${NEW_CFG_FILE}
-
-    echo "<${logdir}> ${CFG_FILE} > ${NEW_CFG_FILE}"
-else
-    echo "ERROR: Required file, not found: ${CFG_FILE}, Aborting installation"
+if [ ! -f "${CFG_FILE}" ]; then
+    log "[E] Required file not found: ${CFG_FILE}, aborting"
     exit 8
 fi
 
-mv ${cdir}/conf/unixauthservice.properties ${cdir}/conf/unixauthservice.properties.${curDt}
-mv ${cdir}/conf/unixauthservice.properties.tmp ${cdir}/conf/unixauthservice.properties
-
-#END Create $INSTALL_DIR/conf/unixauthservice.properties
+python "${cdir}/update_property.py" "ranger.usersync.policymgr.username" "${SYNC_POLICY_MGR_USERNAME}" "${CFG_FILE}"
+python "${cdir}/update_property.py" "ranger.usersync.policymgr.keystore" "${SYNC_LDAP_BIND_KEYSTOREPATH}" "${CFG_FILE}"
+python "${cdir}/update_property.py" "ranger.usersync.policymgr.alias" "${SYNC_POLICY_MGR_ALIAS}" "${CFG_FILE}"

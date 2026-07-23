@@ -18,42 +18,6 @@
 
 <configuration>
 	<property>
-		<name>ranger.usersync.port</name>
-		<value>5151</value>
-	</property>
-	<property>
-		<name>ranger.usersync.ssl</name>
-		<value>true</value>
-	</property>
-	<property>
-		<name>ranger.usersync.https.ssl.enabled.protocols</name>
-		<value>TLSv1.2</value>
-	</property>
-	<property>
-		<name>ranger.usersync.unixauth.max.failed.attempts</name>
-		<value>5</value>
-	</property>
-	<property>
-		<name>ranger.usersync.unixauth.attempt.window.ms</name>
-		<value>60000</value>
-	</property>
-	<property>
-		<name>ranger.usersync.unixauth.lockout.duration.ms</name>
-		<value>30000</value>
-	</property>
-	<property>
-		<name>ranger.usersync.unixauth.require.client.auth</name>
-		<value>false</value>
-	</property>
-	<property>
-		<name>ranger.usersync.unixauth.socket.timeout.ms</name>
-		<value>10000</value>
-	</property>
-	<property>
-		<name>ranger.usersync.passwordvalidator.path</name>
-		<value>./native/credValidator.uexe</value>
-	</property>
-	<property>
 		<name>ranger.usersync.enabled</name>
 		<value>true</value>
 	</property>
