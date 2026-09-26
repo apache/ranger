@@ -16,11 +16,16 @@ See the License for the specific language governing permissions and
 limitations under the License.
 -->
 
-# Kafka client authentication
+# Authentication
+
+- [Kafka client authentication](#kafka-client-authentication): audit ingestor, audit dispatchers and tagsync to Kafka
+- [JWT bearer-token authentication](#jwt-bearer-token-authentication): REST clients to Ranger Admin, Ranger PDP and the audit ingestor
+
+## Kafka client authentication
 
 The audit ingestor, the audit dispatchers and tagsync authenticate to Kafka through the shared module `ranger-kafka-client-auth`
 
-## Mechanisms
+### Mechanisms
 
 | `kafka.security.protocol` | `kafka.sasl.mechanism` | Credential |
 |---|---|---|
@@ -39,7 +44,7 @@ The audit ingestor, the audit dispatchers and tagsync authenticate to Kafka thro
   XML sets `useKeyTab=true`, `storeKey=true`, `useTicketCache=false`.
 - Any `kafka.sasl.*` or `kafka.ssl.*` property under the service prefix is passed to the Kafka client as is.
 
-## Docker Setup
+### Docker Setup
 
 With `KERBEROS_ENABLED=true` the broker accepts both GSSAPI and OAUTHBEARER, and the clients use OAUTHBEARER:
 `ranger-kafka` runs `scripts/kafka/kafka-oauth-token-minter.sh`, which writes unsigned dev JWTs for
@@ -50,3 +55,33 @@ validator. Dev only, never use this outside docker.
 To switch a client to GSSAPI set its mechanism to `GSSAPI` in `scripts/audit-ingestor/configs/ranger-audit-ingestor-site.yaml`,
 `scripts/audit-dispatcher/ranger-audit-dispatcher-<type>-site.xml` or `scripts/tagsync/ranger-tagsync-install.properties`;
 the service keytabs are already configured.
+
+## JWT bearer-token authentication
+
+Ranger Admin, Ranger PDP and the audit ingestor accept `Authorization: Bearer <jwt>`, validated by the shared module `ranger-authn`.
+
+- The signature is verified against the keys of the configured JWKS URL; RSA (`RS*`, `PS*`) and EC (`ES*`) algorithms are accepted.
+- `exp` and `sub` are required, `iss` must match the configured issuer and `aud` must contain one of the configured audiences.
+  Audiences and issuer are mandatory: JWT authentication fails to initialize when either is unset.
+- The token subject is the Ranger user. Ranger Admin records these logins with login type `JWT` under Audits > Login Sessions.
+
+| Service | JWKS URL | Issuer | Audiences |
+|---|---|---|---|
+| Ranger Admin | `ranger.sso.providerurl` | `ranger.sso.issuer` | `ranger.sso.audiences` |
+| Ranger PDP | `ranger.pdp.authn.jwt.provider.url` | `ranger.pdp.authn.jwt.issuer` | `ranger.pdp.authn.jwt.audiences` |
+| Audit ingestor | `ranger.audit.jwt.auth.provider-url` | `ranger.audit.jwt.auth.issuer` | `ranger.audit.jwt.auth.audiences` |
+
+In Ranger Admin, `ranger.sso.publicKey` is used only by the Knox SSO filter; JWT bearer authentication uses the JWKS URL.
+
+### Docker Setup
+
+The shipped configuration of Ranger Admin and Ranger PDP points at [jwkserve.com](https://jwkserve.com), a public development
+service that signs any claims posted to it, so a test token is one request away (never use it outside development):
+~~~
+TOKEN=$(curl -s -X POST https://jwkserve.com/sign/RS256 -H 'Content-Type: application/json' \
+  -d "{\"sub\":\"admin\",\"aud\":[\"ranger-admin\",\"ranger-pdp\"],\"exp\":$(( $(date +%s) + 3600 ))}" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+curl -H "Authorization: Bearer ${TOKEN}" http://localhost:6080/service/public/v2/api/service
+~~~
+To use your own provider, change `ranger.sso.providerurl`, `ranger.sso.issuer` and `ranger.sso.audiences` in
+`scripts/admin/configs/ranger-admin-site-<db>.yaml` for Ranger Admin, and `ranger.pdp.authn.jwt.provider.url`,
+`ranger.pdp.authn.jwt.issuer` and `ranger.pdp.authn.jwt.audiences` in `scripts/pdp/ranger-pdp-site.xml` for Ranger PDP.
