@@ -16,7 +16,7 @@
       "mandatory":       true,
       "lookupSupported": true,
       "matcher":         "org.apache.ranger.plugin.resourcematcher.RangerDefaultResourceMatcher",
-      "matcherOptions":  { "wildCard": true, "ignoreCase": false },
+      "matcherOptions":  { "wildCard": true, "ignoreCase": true },
       "label":           "Key Name",
       "description":     "Key Name"
     }
