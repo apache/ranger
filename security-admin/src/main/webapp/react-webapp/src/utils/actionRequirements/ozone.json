@@ -30,7 +30,9 @@
     "GetObjectTagging": ["read"],
     "ListMultipartUploadParts": ["read"],
     "PutObject": ["read"],
-    "PutObjectTagging": ["read"]
+    "PutObjectTagging": ["read"],
+    "GetBucketObjectLockConfiguration": ["read"],
+    "PutBucketObjectLockConfiguration": ["write"]
   },
   "key": {
     "GetObject": ["read"],
@@ -41,7 +43,12 @@
     "DeleteObjectTagging": ["write"],
     "AbortMultipartUpload": ["write"],
     "DeleteObject": ["delete"],
-    "ListMultipartUploadParts": ["read"]
+    "ListMultipartUploadParts": ["read"],
+    "GetObjectRetention": ["read"],
+    "PutObjectRetention": ["write"],
+    "GetObjectLegalHold": ["read"],
+    "PutObjectLegalHold": ["write"],
+    "BypassGovernanceRetention": ["write", "delete"]
   },
   "role": {}
 }
