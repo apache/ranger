@@ -484,9 +484,6 @@ public class KmsKeyMgr {
 			throw new Exception("getServiceByName(" + name + ") failed", excp);
 		}
 
-		// Validate the saved provider before Ranger Admin connects to it
-		validateProviderUrl(name, dbKmsUrl);
-
 		try {
 			String kmsUrl = dbKmsUrl;
 			if(providerList.containsKey(kmsUrl)){
@@ -497,13 +494,17 @@ public class KmsKeyMgr {
 			providers = createProvider(dbKmsUrl,kmsUrl);
 		} catch (Exception excp) {
 			logger.error("createProvider(" + name + ") failed", excp);
+
+			// createProvider did not produce a dial URL. A blocked saved provider is still invalid input.
+			validateProviderUrl(name, dbKmsUrl);
+
 			throw new Exception("getServiceByName(" + name + ") failed", excp);
 		}
 		if (providers == null) {
 			throw new Exception("Providers for service " + name + " not found");
 		}
 
-		// Validate each resolved URL as well, since these are what the client actually dials
+		// Validate each resolved URL: these are what the client actually dials
 		for (String provider : providers) {
 			validateProviderUrl(name, provider);
 		}
