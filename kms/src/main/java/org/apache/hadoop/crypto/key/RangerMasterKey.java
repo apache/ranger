@@ -59,6 +59,7 @@ public class RangerMasterKey implements RangerKMSMKI {
     private static final int        PADDING_STRING_ELEM_COUNT_WITH_IV  = 9;
     private  static final String    MK_META_INFO_SEPARATOR     = ",";
     private  static final RangerCryptoKDFSuite LEGACY_DEFAULT_CRYPTO_ALGO = SupportedPBECryptoKDFSuite.PBEWITHMD5ANDTRIPLEDES;
+    private  static final String               LEGACY_DEFAULT_MD_ALGO     = "MD5";
 
     // Right now, it is fixed as there is only one MK (or it's versions)
     // Once MK rotation is supported, MK_AAD should use the corresponding MK version, Like MasterKey@1
@@ -133,7 +134,7 @@ public class RangerMasterKey implements RangerKMSMKI {
             mkKeySize = KMSCryptoConfigParams.RANGER_KMS_MK_PWD_SIZE.getIntDefaultValue();
             saltSize   = KMSCryptoConfigParams.RANGER_KMS_MK_PWD_SALT_SIZE.getIntDefaultValue();
             pbeKDFAlgo = LEGACY_DEFAULT_CRYPTO_ALGO;
-            mdAlgo     = KMSCryptoConfigParams.RANGER_KMS_MD_ALGO.getStringDefaultValue();
+            mdAlgo     = LEGACY_DEFAULT_MD_ALGO;
             password  = paddedEncryptedPwd;
             salt      = password;
             iv        = null;
