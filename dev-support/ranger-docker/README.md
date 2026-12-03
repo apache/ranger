@@ -102,6 +102,38 @@ docker compose --profile ${AUDIT_DESTINATIONS} -f docker-compose.ranger.yml -f d
 #### Kafka client authentication for the audit pipeline and tagsync
 See [README-KAFKA-CLIENT-AUTH.md](README-KAFKA-CLIENT-AUTH.md) for the supported mechanisms (GSSAPI by default, OAUTHBEARER used here) and how this setup exercises them.
 
+#### Bring up local LDAP for UserSync testing (optional)
+
+Prerequisites:
+- Ensure that the `ranger` and `ranger-usersync` containers are running, started as in "Bring up ranger-core services" above. They share the `rangernw` network with `local-ldap`.
+- Ensure that UserSync initial setup has completed: `docker exec ranger-usersync test -f /opt/ranger/.setupDone` succeeds.
+- Optional: install `jq` on the host to parse the Ranger Admin REST output.
+
+Start the LDAP service and apply the UserSync configuration:
+
+~~~
+docker compose -f docker-compose.local-ldap.yml up -d
+
+chmod +x scripts/ldap/ldap-connect.sh
+./scripts/ldap/ldap-connect.sh apply
+~~~
+
+`apply` seeds `ldapuser1` through `ldapuser5` and group `ldapgroup1` (member `ldapuser1`), then points UserSync at `ldap://local-ldap:389` with delta sync. phpLDAPadmin is available at `http://localhost:8080`.
+
+After a UserSync sync cycle, verify that `ldapuser1` was synced from LDAP. The expected value is `LDAP/AD`:
+
+~~~
+curl -s -u 'admin:rangerR0cks!' \
+  'http://localhost:6080/service/xusers/users?name=ldapuser1' \
+  | jq '.vXUsers[] | {name, syncSource}'
+~~~
+
+To revert UserSync to the configuration saved before `apply`:
+
+~~~
+./scripts/ldap/ldap-connect.sh revert
+~~~
+
 #### Bring up hive container
 ~~~
 docker compose --profile ${AUDIT_DESTINATIONS} -f docker-compose.ranger.yml -f docker-compose.ranger-audit-service.yml -f docker-compose.ranger-hadoop.yml -f docker-compose.ranger-hive.yml up -d
