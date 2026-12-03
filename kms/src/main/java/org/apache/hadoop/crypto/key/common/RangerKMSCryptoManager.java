@@ -145,7 +145,7 @@ public class RangerKMSCryptoManager  implements RangerKMSKeyCryptoAPI  {
     public byte[] decryptKey(byte[] encryptedData, String password, KMSCryptoParams cryptoParams, Optional<byte[]> aad) throws RangerKMSCryptoException {
         byte[]               decryptedBytes = null;
         RangerCryptoKDFSuite kdf       = cryptoParams.getKDFAlgo();
-        RangerCipherSuite cipherSuite       = cryptoParams.getCipher();
+        RangerCipherSuite cipherSuite  = mapToCorrectCipherTranformation(kdf.getKeyDerivationAlgoName(), cryptoParams.getCipher());
 
         try {
             byte[]              salt                = Base64.decode(cryptoParams.getSalt());
@@ -232,7 +232,7 @@ public class RangerKMSCryptoManager  implements RangerKMSKeyCryptoAPI  {
         logger.debug("==> RangerKeyStore.unsealKey()");
 
         RangerCryptoKDFSuite cryptoAlgoSuite = cryptoParams.getKDFAlgo();
-        RangerCipherSuite cipherSuite = cryptoParams.getCipher();
+        RangerCipherSuite cipherSuite = mapToCorrectCipherTranformation(cryptoAlgoSuite.getKeyDerivationAlgoName(), cryptoParams.getCipher());
 
         try {
             // Get the AlgorithmParameters from RangerSealedObject for Cipher
