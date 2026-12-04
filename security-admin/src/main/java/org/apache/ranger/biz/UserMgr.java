@@ -71,8 +71,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 
 import static org.apache.ranger.service.RangerBaseModelService.OPERATION_UPDATE_CONTEXT;
 
@@ -641,8 +643,13 @@ public class UserMgr {
                 userRoleList = new ArrayList<>();
 
                 // Config roles apply only to the super user's own profile; other users keep their DB roles.
-                if (sess.isSuperUser() && sess.getXXPortalUser() != null && sess.getXXPortalUser().getId().equals(user.getId())) {
+                boolean isOwnProfile = sess.getXXPortalUser() != null && sess.getXXPortalUser().getId().equals(user.getId());
+
+                if (sess.isSuperUser() && isOwnProfile) {
                     userRoleList.addAll(RangerSuperUserConfig.getSuperUserRoles());
+                } else if (sess.hasHeaderAuthRole() && isOwnProfile) {
+                    // Header roles apply only to the session user's own profile; other users keep their DB roles.
+                    userRoleList.addAll(sess.getUserRoleList());
                 } else {
                     List<XXPortalUserRole> gjUserRoleList = daoManager.getXXPortalUserRole().findByParentId(user.getId());
 
@@ -1302,6 +1309,7 @@ public class UserMgr {
             }
 
             applyConfigSuperUserProfileOverrides(userProfile, sess, user);
+            applyHeaderAuthnProfileOverrides(userProfile, sess, user);
 
             userProfile.setFirstName(user.getFirstName());
             userProfile.setLastName(user.getLastName());
@@ -1355,6 +1363,39 @@ public class UserMgr {
         }
 
         userProfile.setUserPermList(effectiveModules);
+    }
+
+    /**
+     * For users authenticated with roles in the trusted header, viewing their own profile, expose the roles and modules computed for the session to the UI. Header roles are not persisted in Ranger DB.
+     */
+    private void applyHeaderAuthnProfileOverrides(final VXPortalUser userProfile, final UserSessionBase sess, final XXPortalUser user) {
+        boolean isOwnProfile = sess != null && sess.getXXPortalUser() != null && user != null && sess.getXXPortalUser().getId().equals(user.getId());
+
+        if (userProfile != null && isOwnProfile && sess.hasHeaderAuthRole()) {
+            UserSessionBase.RangerUserPermission sessionPermission = sess.getRangerUserPermission();
+            Set<String>                          sessionModules    = sessionPermission != null && sessionPermission.getUserPermissions() != null ? sessionPermission.getUserPermissions() : Collections.emptySet();
+            List<VXUserPermission>               effectiveModules  = new ArrayList<>();
+            List<XXModuleDef>                    moduleDefs        = daoManager.getXXModuleDef().findByModuleNames(sessionModules);
+
+            if (CollectionUtils.isNotEmpty(moduleDefs)) {
+                XXUser xUser   = daoManager.getXXUser().findByPortalUserId(user.getId());
+                Long   xUserId = xUser != null ? xUser.getId() : null;
+
+                for (XXModuleDef moduleDef : moduleDefs) {
+                    VXUserPermission vxUserPermission = new VXUserPermission();
+
+                    vxUserPermission.setModuleId(moduleDef.getId());
+                    vxUserPermission.setModuleName(moduleDef.getModule());
+                    vxUserPermission.setUserId(xUserId);
+                    vxUserPermission.setIsAllowed(RangerCommonEnums.IS_ALLOWED);
+
+                    effectiveModules.add(vxUserPermission);
+                }
+            }
+
+            userProfile.setUserRoleList(new ArrayList<>(sess.getUserRoleList()));
+            userProfile.setUserPermList(effectiveModules);
+        }
     }
 
     /**

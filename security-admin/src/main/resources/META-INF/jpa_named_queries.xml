@@ -1448,6 +1448,12 @@
 		</query>
 	</named-query>
 
+	<named-query name="XXModuleDef.findByModuleNames">
+		<query>SELECT obj FROM XXModuleDef obj
+			   WHERE obj.module IN :moduleNames
+		</query>
+	</named-query>
+
 	<named-query name="XXModuleDef.findAllAccessibleModulesByUserId">
 		<query>SELECT obj.module FROM XXModuleDef obj 
 		WHERE obj.id in (SELECT userPerm.moduleId FROM XXUserPermission userPerm WHERE userPerm.userId=:portalUserId and userPerm.isAllowed=:isAllowed)

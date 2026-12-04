@@ -42,6 +42,7 @@ import org.apache.ranger.entity.XXUser;
 import org.apache.ranger.security.context.RangerContextHolder;
 import org.apache.ranger.security.context.RangerSecurityContext;
 import org.apache.ranger.security.listener.RangerHttpSessionListener;
+import org.apache.ranger.security.web.filter.RangerHeaderPreAuthFilter;
 import org.apache.ranger.security.web.filter.RangerSecurityContextFormationFilter;
 import org.apache.ranger.service.AuthSessionService;
 import org.apache.ranger.view.VXAuthSession;
@@ -252,12 +253,254 @@ public class TestSessionMgr {
         when(request.getSession()).thenReturn(httpSession);
         when(request.getRequestURI()).thenReturn("");
         when(request.getAttribute("spnegoEnabled")).thenReturn(Boolean.TRUE);
+        when(request.getAttribute(RangerHeaderPreAuthFilter.ATTR_HEADER_AUTH_ROLES)).thenReturn(null);
 
         UserSessionBase ret = sessionMgr.processSuccessLogin(XXAuthSession.AUTH_TYPE_TRUSTED_PROXY, "UA", request);
         assertNotNull(ret);
         assertEquals(21L, ret.getUserId());
         assertTrue(ret.isSSOEnabled());
         assertTrue(ret.isSpnegoEnabled());
+        assertFalse(ret.hasHeaderAuthRole());
+    }
+
+    @Test
+    void testProcessSuccessLogin_NewSessionUsesHeaderRolesInsteadOfDbRoles() {
+        RangerContextHolder.setSecurityContext(null);
+        setAuthentication("hdr-user");
+
+        mockPortalUser(51L, "hdr-user");
+        mockModules("hdr-user", 51L, 151L, Collections.singletonList(RangerConstants.MODULE_RESOURCE_BASED_POLICIES));
+
+        XXAuthSessionDao authDao = mock(XXAuthSessionDao.class);
+        when(daoManager.getXXAuthSession()).thenReturn(authDao);
+        when(authDao.create(any(XXAuthSession.class))).thenReturn(new XXAuthSession());
+
+        HttpServletRequest request = headerRolesRequest(Collections.singletonList(RangerConstants.ROLE_SYS_ADMIN));
+        HttpSession        session = mock(HttpSession.class);
+        when(request.getSession()).thenReturn(session);
+        when(request.getRequestURI()).thenReturn("");
+
+        UserSessionBase ret = sessionMgr.processSuccessLogin(XXAuthSession.AUTH_TYPE_TRUSTED_PROXY, "UA", request);
+
+        assertNotNull(ret);
+        assertEquals(RangerConstants.ROLE_SYS_ADMIN, ret.getHeaderAuthRole());
+        assertTrue(ret.isUserAdmin());
+        assertEquals(Collections.singletonList(RangerConstants.ROLE_SYS_ADMIN), ret.getUserRoleList());
+        assertFalse(ret.isSingleRoleUserSession());
+        assertTrue(ret.getRangerUserPermission().getUserPermissions().contains(RangerConstants.MODULE_AUDIT));
+        assertFalse(ret.getRangerUserPermission().getUserPermissions().contains(RangerConstants.MODULE_KEY_MANAGER));
+        // header roles replace DB roles, so x_portal_user_role is not read
+        verify(daoManager, never()).getXXPortalUserRole();
+    }
+
+    @Test
+    void testProcessSuccessLogin_ExistingSessionRefreshedWhenHeaderRolesChange() {
+        UserSessionBase existing = new UserSessionBase();
+        XXPortalUser    user     = new XXPortalUser();
+
+        user.setId(52L);
+        user.setLoginId("hdr-user");
+        existing.setXXPortalUser(user);
+        existing.setHeaderAuthRole(RangerConstants.ROLE_SYS_ADMIN);
+        existing.setUserAdmin(true);
+
+        RangerSecurityContext rctx = new RangerSecurityContext();
+        rctx.setUserSession(existing);
+        RangerContextHolder.setSecurityContext(rctx);
+        setAuthentication("hdr-user");
+
+        mockPortalUser(52L, "hdr-user");
+        mockModules("hdr-user", 52L, 152L, Collections.singletonList(RangerConstants.MODULE_RESOURCE_BASED_POLICIES));
+
+        // multiple header roles collapse to the single highest-precedence role
+        HttpServletRequest request = headerRolesRequest(Arrays.asList(RangerConstants.ROLE_USER, RangerConstants.ROLE_ADMIN_AUDITOR));
+
+        UserSessionBase ret = sessionMgr.processSuccessLogin(XXAuthSession.AUTH_TYPE_TRUSTED_PROXY, "UA", request);
+
+        assertEquals(existing, ret);
+        assertFalse(ret.isUserAdmin());
+        assertTrue(ret.isAuditUserAdmin());
+        assertEquals(Collections.singletonList(RangerConstants.ROLE_ADMIN_AUDITOR), ret.getUserRoleList());
+
+        Set<String> permissions = ret.getRangerUserPermission().getUserPermissions();
+
+        assertTrue(permissions.contains(RangerConstants.MODULE_AUDIT));
+        assertTrue(permissions.contains(RangerConstants.MODULE_USER_GROUPS));
+        assertTrue(permissions.contains(RangerConstants.MODULE_TAG_BASED_POLICIES));
+        assertFalse(permissions.contains(RangerConstants.MODULE_KEY_MANAGER));
+    }
+
+    @Test
+    void testProcessSuccessLogin_ExistingSessionNotRefreshedWhenHeaderRolesUnchanged() {
+        UserSessionBase existing = new UserSessionBase();
+        XXPortalUser    user     = new XXPortalUser();
+
+        user.setId(53L);
+        user.setLoginId("hdr-user");
+        existing.setXXPortalUser(user);
+        existing.setHeaderAuthRole(RangerConstants.ROLE_SYS_ADMIN);
+
+        RangerSecurityContext rctx = new RangerSecurityContext();
+        rctx.setUserSession(existing);
+        RangerContextHolder.setSecurityContext(rctx);
+        setAuthentication("hdr-user");
+
+        HttpServletRequest request = headerRolesRequest(Arrays.asList(RangerConstants.ROLE_USER, RangerConstants.ROLE_SYS_ADMIN));
+
+        UserSessionBase ret = sessionMgr.processSuccessLogin(XXAuthSession.AUTH_TYPE_TRUSTED_PROXY, "UA", request);
+
+        assertEquals(existing, ret);
+        verify(daoManager, never()).getXXPortalUser();
+        verify(daoManager, never()).getXXModuleDef();
+    }
+
+    @Test
+    void testProcessSuccessLogin_ExistingSessionFallsBackToDbRolesWhenHeaderRolesRemoved() {
+        UserSessionBase existing = new UserSessionBase();
+        XXPortalUser    user     = new XXPortalUser();
+
+        user.setId(54L);
+        user.setLoginId("hdr-user");
+        existing.setXXPortalUser(user);
+        existing.setHeaderAuthRole(RangerConstants.ROLE_SYS_ADMIN);
+        existing.setUserAdmin(true);
+
+        RangerSecurityContext rctx = new RangerSecurityContext();
+        rctx.setUserSession(existing);
+        RangerContextHolder.setSecurityContext(rctx);
+        setAuthentication("hdr-user");
+
+        mockPortalUser(54L, "hdr-user");
+        mockModules("hdr-user", 54L, 154L, Collections.singletonList(RangerConstants.MODULE_RESOURCE_BASED_POLICIES));
+
+        XXPortalUserRole dbRole = new XXPortalUserRole();
+        dbRole.setUserRole(RangerConstants.ROLE_USER);
+        XXPortalUserRoleDao roleDao = mock(XXPortalUserRoleDao.class);
+        when(daoManager.getXXPortalUserRole()).thenReturn(roleDao);
+        when(roleDao.findByUserId(54L)).thenReturn(Collections.singletonList(dbRole));
+
+        HttpServletRequest request = headerRolesRequest(null);
+
+        UserSessionBase ret = sessionMgr.processSuccessLogin(XXAuthSession.AUTH_TYPE_TRUSTED_PROXY, "UA", request);
+
+        assertFalse(ret.hasHeaderAuthRole());
+        assertFalse(ret.isUserAdmin());
+        assertTrue(ret.isSingleRoleUserSession());
+        assertEquals(Collections.singleton(RangerConstants.MODULE_RESOURCE_BASED_POLICIES), ret.getRangerUserPermission().getUserPermissions());
+    }
+
+    @Test
+    void testProcessSuccessLogin_HeaderKmsRolesIgnored() {
+        RangerContextHolder.setSecurityContext(null);
+        setAuthentication("hdr-user");
+
+        mockPortalUser(56L, "hdr-user");
+        mockModules("hdr-user", 56L, 156L, Collections.singletonList(RangerConstants.MODULE_RESOURCE_BASED_POLICIES));
+
+        XXAuthSessionDao authDao = mock(XXAuthSessionDao.class);
+        when(daoManager.getXXAuthSession()).thenReturn(authDao);
+        when(authDao.create(any(XXAuthSession.class))).thenReturn(new XXAuthSession());
+
+        HttpServletRequest request = headerRolesRequest(Arrays.asList(RangerConstants.ROLE_KEY_ADMIN, RangerConstants.ROLE_KEY_ADMIN_AUDITOR, RangerConstants.ROLE_USER));
+        when(request.getSession()).thenReturn(mock(HttpSession.class));
+        when(request.getRequestURI()).thenReturn("");
+
+        UserSessionBase ret = sessionMgr.processSuccessLogin(XXAuthSession.AUTH_TYPE_TRUSTED_PROXY, "UA", request);
+
+        assertEquals(RangerConstants.ROLE_USER, ret.getHeaderAuthRole());
+        assertEquals(Collections.singletonList(RangerConstants.ROLE_USER), ret.getUserRoleList());
+        assertFalse(ret.isKeyAdmin());
+        assertFalse(ret.isAuditKeyAdmin());
+        assertFalse(ret.getRangerUserPermission().getUserPermissions().contains(RangerConstants.MODULE_KEY_MANAGER));
+    }
+
+    @Test
+    void testProcessSuccessLogin_OnlyKmsRolesInHeaderFallsBackToDbRoles() {
+        RangerContextHolder.setSecurityContext(null);
+        setAuthentication("hdr-user");
+
+        mockPortalUser(57L, "hdr-user");
+        mockModules("hdr-user", 57L, 157L, Collections.singletonList(RangerConstants.MODULE_RESOURCE_BASED_POLICIES));
+
+        XXPortalUserRole dbRole = new XXPortalUserRole();
+        dbRole.setUserRole(RangerConstants.ROLE_USER);
+        XXPortalUserRoleDao roleDao = mock(XXPortalUserRoleDao.class);
+        when(daoManager.getXXPortalUserRole()).thenReturn(roleDao);
+        when(roleDao.findByUserId(57L)).thenReturn(Collections.singletonList(dbRole));
+
+        XXAuthSessionDao authDao = mock(XXAuthSessionDao.class);
+        when(daoManager.getXXAuthSession()).thenReturn(authDao);
+        when(authDao.create(any(XXAuthSession.class))).thenReturn(new XXAuthSession());
+
+        HttpServletRequest request = headerRolesRequest(Collections.singletonList(RangerConstants.ROLE_KEY_ADMIN));
+        when(request.getSession()).thenReturn(mock(HttpSession.class));
+        when(request.getRequestURI()).thenReturn("");
+
+        UserSessionBase ret = sessionMgr.processSuccessLogin(XXAuthSession.AUTH_TYPE_TRUSTED_PROXY, "UA", request);
+
+        assertFalse(ret.hasHeaderAuthRole());
+        assertFalse(ret.isKeyAdmin());
+        assertEquals(Collections.singletonList(RangerConstants.ROLE_USER), ret.getUserRoleList());
+    }
+
+    @Test
+    void testResetUserModulePermission_HeaderRolesExcludeKeyManager() {
+        UserSessionBase userSession = new UserSessionBase();
+        XXPortalUser    portalUser  = new XXPortalUser();
+
+        portalUser.setId(55L);
+        portalUser.setLoginId("hdr-auditor");
+        userSession.setXXPortalUser(portalUser);
+        userSession.setHeaderAuthRole(RangerConstants.ROLE_ADMIN_AUDITOR);
+        userSession.setUserRoleList(Collections.singletonList(RangerConstants.ROLE_ADMIN_AUDITOR));
+        userSession.setAuditUserAdmin(true);
+
+        // Key Manager granted in Ranger DB is not honored for header roles
+        mockModules("hdr-auditor", 55L, 155L, Arrays.asList(RangerConstants.MODULE_SECURITY_ZONE, RangerConstants.MODULE_KEY_MANAGER));
+
+        sessionMgr.resetUserModulePermission(userSession);
+
+        Set<String> permissions = userSession.getRangerUserPermission().getUserPermissions();
+
+        assertTrue(permissions.contains(RangerConstants.MODULE_AUDIT));
+        assertTrue(permissions.contains(RangerConstants.MODULE_TAG_BASED_POLICIES));
+        assertTrue(permissions.contains(RangerConstants.MODULE_SECURITY_ZONE));
+        assertFalse(permissions.contains(RangerConstants.MODULE_KEY_MANAGER));
+    }
+
+    private void setAuthentication(String loginId) {
+        Authentication authentication = mock(Authentication.class);
+        when(authentication.getName()).thenReturn(loginId);
+        SecurityContext sc = SecurityContextHolder.createEmptyContext();
+        sc.setAuthentication(authentication);
+        SecurityContextHolder.setContext(sc);
+    }
+
+    private HttpServletRequest headerRolesRequest(List<String> headerRoles) {
+        HttpServletRequest request = mock(HttpServletRequest.class, Mockito.withSettings().lenient());
+        when(request.getAttribute(RangerHeaderPreAuthFilter.ATTR_HEADER_AUTH_ROLES)).thenReturn(headerRoles);
+        return request;
+    }
+
+    private void mockPortalUser(Long id, String loginId) {
+        XXPortalUser p = new XXPortalUser();
+        p.setId(id);
+        p.setLoginId(loginId);
+        XXPortalUserDao portalDao = mock(XXPortalUserDao.class);
+        when(daoManager.getXXPortalUser()).thenReturn(portalDao);
+        when(portalDao.findByLoginId(loginId)).thenReturn(p);
+    }
+
+    private void mockModules(String loginId, Long portalUserId, Long xUserId, List<String> dbModules) {
+        XXUser xUser = new XXUser();
+        xUser.setId(xUserId);
+        XXUserDao xxUserDao = mock(XXUserDao.class);
+        when(daoManager.getXXUser()).thenReturn(xxUserDao);
+        when(xxUserDao.findByUserName(loginId)).thenReturn(xUser);
+        XXModuleDefDao moduleDefDao = Mockito.mock(XXModuleDefDao.class, Mockito.withSettings().lenient());
+        when(daoManager.getXXModuleDef()).thenReturn(moduleDefDao);
+        when(moduleDefDao.findAccessibleModulesByUserId(portalUserId, xUserId)).thenReturn(dbModules);
+        when(moduleDefDao.getAllModuleNames()).thenReturn(Arrays.asList(RangerConstants.MODULE_RESOURCE_BASED_POLICIES, RangerConstants.MODULE_AUDIT, RangerConstants.MODULE_KEY_MANAGER));
     }
 
     @Test
@@ -929,6 +1172,7 @@ public class TestSessionMgr {
         when(request.getSession()).thenReturn(currentSession);
         when(request.getRequestURI()).thenReturn("/index.html");
         when(request.getAttribute("spnegoEnabled")).thenReturn(Boolean.TRUE);
+        when(request.getAttribute(RangerHeaderPreAuthFilter.ATTR_HEADER_AUTH_ROLES)).thenReturn(null);
 
         try (MockedStatic<RangerHttpSessionListener> mocked = Mockito.mockStatic(RangerHttpSessionListener.class)) {
             CopyOnWriteArrayList<HttpSession> sessions = new CopyOnWriteArrayList<>();

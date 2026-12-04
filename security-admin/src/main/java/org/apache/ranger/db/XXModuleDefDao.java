@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import javax.persistence.NoResultException;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 @Service
@@ -46,6 +47,21 @@ public class XXModuleDefDao extends BaseDao<XXModuleDef> {
                     .getSingleResult();
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    public List<XXModuleDef> findByModuleNames(Collection<String> moduleNames) {
+        if (CollectionUtils.isEmpty(moduleNames)) {
+            return new ArrayList<>();
+        }
+
+        try {
+            return getEntityManager()
+                    .createNamedQuery("XXModuleDef.findByModuleNames", tClass)
+                    .setParameter("moduleNames", moduleNames)
+                    .getResultList();
+        } catch (NoResultException e) {
+            return new ArrayList<>();
         }
     }
 
