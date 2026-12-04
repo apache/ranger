@@ -438,6 +438,10 @@ public class XUserREST {
         if (userSession != null && userSession.getLoginId() != null) {
             VXUser loggedInVXUser = xUserService.getXUserByUserName(userSession.getLoginId());
 
+            if (loggedInVXUser != null && userSession.hasHeaderAuthRole()) {
+                loggedInVXUser.setUserRoleList(new ArrayList<>(userSession.getUserRoleList()));
+            }
+
             if (loggedInVXUser != null && (userSession.isSuperUser() || loggedInVXUser.getUserRoleList().size() == 1)) {
                 if (userSession.isSuperUser() || loggedInVXUser.getUserRoleList().contains(RangerConstants.ROLE_SYS_ADMIN) || loggedInVXUser.getUserRoleList().contains(RangerConstants.ROLE_ADMIN_AUDITOR)) {
                     boolean hasRole = false;

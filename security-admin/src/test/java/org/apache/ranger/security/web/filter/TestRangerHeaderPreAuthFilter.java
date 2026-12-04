@@ -29,8 +29,11 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.User;
 
 import javax.servlet.FilterChain;
 import javax.servlet.ServletRequest;
@@ -38,14 +41,20 @@ import javax.servlet.ServletResponse;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -390,7 +399,48 @@ public class TestRangerHeaderPreAuthFilter {
         HttpServletResponse response = mock(HttpServletResponse.class);
 
         when(request.getHeader("X-Forwarded-User")).thenReturn("joeuser");
-        when(request.getHeader("X-Forwarded-Roles")).thenReturn("RANGER_ROLE_ADMIN, RANGER_ROLE_USER");
+        when(request.getHeader("X-Forwarded-Roles")).thenReturn("authz-role-admin, authz-role-user");
+
+        FilterChain chain = new FilterChain() {
+            @Override
+            public void doFilter(ServletRequest req, ServletResponse res) {
+                org.springframework.security.core.Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+
+                assertNotNull(auth);
+                assertTrue(auth instanceof RangerAuthenticationToken);
+                RangerAuthenticationToken rangerAuth = (RangerAuthenticationToken) auth;
+                assertEquals(XXAuthSession.AUTH_TYPE_TRUSTED_PROXY, rangerAuth.getAuthType());
+                assertEquals("joeuser", auth.getName());
+
+                Collection<?> authorities = auth.getAuthorities();
+                assertEquals(2, authorities.size());
+                assertTrue(authorities.stream().anyMatch(a -> "ROLE_SYS_ADMIN".equals(a.toString())));
+                assertTrue(authorities.stream().anyMatch(a -> "ROLE_USER".equals(a.toString())));
+            }
+        };
+
+        filter.doFilter(request, response, chain);
+
+        verify(userMgr, never()).getRolesByLoginId(anyString());
+    }
+
+    @Test
+    void testDoFilter_enabled_withExternalScopedRolesHeader_mapsToInternalRoles() throws Exception {
+        PropertiesUtil.getPropertiesMap().put(RangerHeaderPreAuthFilter.PROP_HEADER_AUTH_ENABLED, "true");
+        PropertiesUtil.getPropertiesMap().put(RangerHeaderPreAuthFilter.PROP_USERNAME_HEADER_NAME, "X-Forwarded-User");
+        PropertiesUtil.getPropertiesMap().put(RangerHeaderPreAuthFilter.PROP_ROLES_HEADER_NAME, "X-Forwarded-Roles");
+
+        RangerHeaderPreAuthFilter filter  = new RangerHeaderPreAuthFilter();
+        UserMgr                   userMgr = mock(UserMgr.class);
+
+        filter.userMgr = userMgr;
+        filter.initialize();
+
+        HttpServletRequest  request  = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+
+        when(request.getHeader("X-Forwarded-User")).thenReturn("joeuser");
+        when(request.getHeader("X-Forwarded-Roles")).thenReturn("udf:authz-role-admin, udf:authz-role-user");
 
         FilterChain chain = new FilterChain() {
             @Override
@@ -569,5 +619,112 @@ public class TestRangerHeaderPreAuthFilter {
         filter.doFilter(request, response, chain);
 
         verify(userMgr).getRolesByLoginId("joeuser");
+    }
+
+    @Test
+    void testDoFilter_enabled_existingTrustedProxyAuthn_sameUserAndRoles_keepsAuthentication() throws Exception {
+        RangerHeaderPreAuthFilter filter       = rolesHeaderFilter();
+        RangerAuthenticationToken existingAuth = trustedProxyToken("joeuser", "ROLE_SYS_ADMIN", "ROLE_USER");
+
+        SecurityContextHolder.getContext().setAuthentication(existingAuth);
+
+        HttpServletRequest request = mock(HttpServletRequest.class);
+
+        when(request.getHeader("X-Forwarded-User")).thenReturn("joeuser");
+        when(request.getHeader("X-Forwarded-Roles")).thenReturn("udf:authz-role-user, udf:authz-role-admin");
+
+        filter.doFilter(request, mock(HttpServletResponse.class), mock(FilterChain.class));
+
+        assertSame(existingAuth, SecurityContextHolder.getContext().getAuthentication());
+        verify(request).setAttribute(RangerHeaderPreAuthFilter.ATTR_HEADER_AUTH_ROLES, Arrays.asList("ROLE_USER", "ROLE_SYS_ADMIN"));
+        verify(filter.userMgr, never()).getRolesByLoginId(anyString());
+    }
+
+    @Test
+    void testDoFilter_enabled_existingTrustedProxyAuthn_changedRoles_replacesAuthentication() throws Exception {
+        RangerHeaderPreAuthFilter filter = rolesHeaderFilter();
+
+        SecurityContextHolder.getContext().setAuthentication(trustedProxyToken("joeuser", "ROLE_SYS_ADMIN"));
+
+        HttpServletRequest request = mock(HttpServletRequest.class);
+
+        when(request.getHeader("X-Forwarded-User")).thenReturn("joeuser");
+        when(request.getHeader("X-Forwarded-Roles")).thenReturn("udf:authz-role-auditor");
+
+        filter.doFilter(request, mock(HttpServletResponse.class), mock(FilterChain.class));
+
+        org.springframework.security.core.Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+
+        assertEquals("joeuser", auth.getName());
+        assertEquals(1, auth.getAuthorities().size());
+        assertTrue(auth.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN_AUDITOR".equals(a.getAuthority())));
+        verify(request).setAttribute(RangerHeaderPreAuthFilter.ATTR_HEADER_AUTH_ROLES, Collections.singletonList("ROLE_ADMIN_AUDITOR"));
+    }
+
+    @Test
+    void testDoFilter_enabled_existingTrustedProxyAuthn_changedUser_replacesAuthentication() throws Exception {
+        RangerHeaderPreAuthFilter filter = rolesHeaderFilter();
+
+        SecurityContextHolder.getContext().setAuthentication(trustedProxyToken("joeuser", "ROLE_SYS_ADMIN"));
+
+        HttpServletRequest request = mock(HttpServletRequest.class);
+
+        when(request.getHeader("X-Forwarded-User")).thenReturn("janeuser");
+        when(request.getHeader("X-Forwarded-Roles")).thenReturn("udf:authz-role-admin");
+
+        filter.doFilter(request, mock(HttpServletResponse.class), mock(FilterChain.class));
+
+        assertEquals("janeuser", SecurityContextHolder.getContext().getAuthentication().getName());
+    }
+
+    @Test
+    void testDoFilter_enabled_existingTrustedProxyAuthn_noRolesHeader_keepsAuthenticationWithoutDbLookup() throws Exception {
+        RangerHeaderPreAuthFilter filter       = rolesHeaderFilter();
+        RangerAuthenticationToken existingAuth = trustedProxyToken("joeuser", "ROLE_SYS_ADMIN");
+
+        SecurityContextHolder.getContext().setAuthentication(existingAuth);
+
+        HttpServletRequest request = mock(HttpServletRequest.class);
+
+        when(request.getHeader("X-Forwarded-User")).thenReturn("joeuser");
+
+        filter.doFilter(request, mock(HttpServletResponse.class), mock(FilterChain.class));
+
+        assertSame(existingAuth, SecurityContextHolder.getContext().getAuthentication());
+        verify(request, never()).setAttribute(eq(RangerHeaderPreAuthFilter.ATTR_HEADER_AUTH_ROLES), any());
+        verify(filter.userMgr, never()).getRolesByLoginId(anyString());
+    }
+
+    @Test
+    void testIsAuthenticationChanged_nullExistingAuthn_returnsTrue() throws Exception {
+        Method isAuthenticationChanged = RangerHeaderPreAuthFilter.class.getDeclaredMethod("isAuthenticationChanged", Authentication.class, String.class, List.class);
+
+        isAuthenticationChanged.setAccessible(true);
+
+        assertEquals(Boolean.TRUE, isAuthenticationChanged.invoke(null, null, "alice", null));
+        assertEquals(Boolean.TRUE, isAuthenticationChanged.invoke(null, null, "alice", Collections.singletonList(new SimpleGrantedAuthority("ROLE_SYS_ADMIN"))));
+    }
+
+    private RangerHeaderPreAuthFilter rolesHeaderFilter() {
+        PropertiesUtil.getPropertiesMap().put(RangerHeaderPreAuthFilter.PROP_HEADER_AUTH_ENABLED, "true");
+        PropertiesUtil.getPropertiesMap().put(RangerHeaderPreAuthFilter.PROP_USERNAME_HEADER_NAME, "X-Forwarded-User");
+        PropertiesUtil.getPropertiesMap().put(RangerHeaderPreAuthFilter.PROP_ROLES_HEADER_NAME, "X-Forwarded-Roles");
+
+        RangerHeaderPreAuthFilter filter = new RangerHeaderPreAuthFilter();
+
+        filter.userMgr = mock(UserMgr.class);
+        filter.initialize();
+
+        return filter;
+    }
+
+    private static RangerAuthenticationToken trustedProxyToken(String username, String... roles) {
+        List<GrantedAuthority> authorities = new ArrayList<>();
+
+        for (String role : roles) {
+            authorities.add(new SimpleGrantedAuthority(role));
+        }
+
+        return new RangerAuthenticationToken(new User(username, "", authorities), authorities, XXAuthSession.AUTH_TYPE_TRUSTED_PROXY);
     }
 }
