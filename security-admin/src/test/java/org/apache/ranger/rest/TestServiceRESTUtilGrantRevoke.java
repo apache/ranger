@@ -428,6 +428,83 @@ public class TestServiceRESTUtilGrantRevoke {
         assertEquals(entries("user:u [all, select] da=false"), allowEntries(policy));
     }
 
+    @Test
+    public void testRevokeFromHolderOfAllKeepsImpliedAccessThatIsMarkedNotAllowed() {
+        // a not-allowed select entry next to ALL does not take select away from the holder of ALL
+        RangerPolicyItem allItem = item(users("u", "v"), accesses("all"), false);
+
+        allItem.addAccess(new RangerPolicyItemAccess("select", Boolean.FALSE));
+
+        RangerPolicy policy = policy(allItem);
+
+        // REVOKE UPDATE ON db.t FROM USER u
+        assertTrue(ServiceRESTUtil.processRevokeRequest(policy, revoke(users("u"), accesses("update"), false), hiveServiceDef()));
+
+        assertEquals(new TreeSet<>(Arrays.asList("alter", "create", "drop", "index", "lock", "read", "refresh", "repladmin", "select", "serviceadmin", "write")), allowedAccessTypes(policy, "u"));
+        assertEquals(entries("user:u [alter, create, drop, index, lock, read, refresh, repladmin, select, serviceadmin, write] da=false", "user:v [all, select] da=false"), allowEntries(policy));
+    }
+
+    @Test
+    public void testRevokeGrantOptionOnAllItemWithoutGrantOptionIsNoOp() {
+        // REVOKE GRANT OPTION FOR SELECT ON db.t FROM USER u, where u holds ALL without grant option
+        RangerPolicy policy = policy(item(users("u"), accesses("all"), false));
+
+        policy.addDenyException(item(users("u"), accesses("all"), false));
+
+        assertFalse(ServiceRESTUtil.processRevokeRequest(policy, revoke(users("u"), accesses("select"), true), hiveServiceDef()));
+        assertEquals(entries("user:u [all] da=false"), allowEntries(policy));
+        assertEquals(entries("user:u [all] da=false"), entries(policy.getDenyExceptions()));
+    }
+
+    @Test
+    public void testRevokeGrantOptionExpandsOnlyItemsWithGrantOption() {
+        RangerPolicy policy = policy(item(users("u"), accesses("all"), false), item(users("u"), accesses("tempudfadmin"), true));
+
+        assertFalse(ServiceRESTUtil.processRevokeRequest(policy, revoke(users("u"), accesses("select"), true), hiveServiceDef()));
+        assertEquals(entries("user:u [all] da=false", "user:u [tempudfadmin] da=true"), allowEntries(policy));
+    }
+
+    // ---------- access types that imply others are handled for Hive only ----------
+
+    @Test
+    public void testImpliedAccessIsNotDecomposedForNonHiveService() {
+        // Kafka-like: publish implies describe, but is an independent action
+        RangerServiceDef serviceDef = serviceDef("kafka", "publish", "describe");
+        RangerPolicy     policy     = policy(item(users("u"), accesses("publish"), false));
+
+        // revoking describe from a publisher neither removes publish nor reports a change
+        assertFalse(ServiceRESTUtil.processRevokeRequest(policy, revoke(users("u"), accesses("describe"), false), serviceDef));
+        assertEquals(entries("user:u [publish] da=false"), allowEntries(policy));
+
+        // revoking publish leaves an individually granted describe
+        RangerPolicy withDescribe = policy(item(users("u"), accesses("publish", "describe"), false));
+
+        assertTrue(ServiceRESTUtil.processRevokeRequest(withDescribe, revoke(users("u"), accesses("publish"), false), serviceDef));
+        assertEquals(entries("user:u [describe] da=false"), allowEntries(withDescribe));
+
+        // describe granted to a publisher is not dropped as redundant
+        assertTrue(ServiceRESTUtil.processGrantRequest(policy, grant(users("u"), accesses("describe"), false), serviceDef));
+        assertEquals(entries("user:u [describe, publish] da=false"), allowEntries(policy));
+    }
+
+    @Test
+    public void testNestedImpliedAccessesAreNotDecomposedForNonHiveService() {
+        // Polaris-like: table-data-read implies table-properties-read, which implies table-list
+        RangerServiceDef serviceDef = new RangerServiceDef();
+        List<RangerAccessTypeDef> accessTypeDefs = new ArrayList<>();
+
+        serviceDef.setName("polaris");
+        accessTypeDefs.add(new RangerAccessTypeDef(null, "table-data-read", "table-data-read", null, Collections.singletonList("table-properties-read")));
+        accessTypeDefs.add(new RangerAccessTypeDef(null, "table-properties-read", "table-properties-read", null, Collections.singletonList("table-list")));
+        accessTypeDefs.add(new RangerAccessTypeDef(null, "table-list", "table-list", null, null));
+        serviceDef.setAccessTypes(accessTypeDefs);
+
+        RangerPolicy policy = policy(item(users("u"), accesses("table-data-read"), false));
+
+        assertFalse(ServiceRESTUtil.processRevokeRequest(policy, revoke(users("u"), accesses("table-list"), false), serviceDef));
+        assertEquals(entries("user:u [table-data-read] da=false"), allowEntries(policy));
+    }
+
     // ---------- replaceExistingPermissions (used by HBase revoke) ----------
 
     @Test
@@ -453,9 +530,47 @@ public class TestServiceRESTUtilGrantRevoke {
 
     // ---------- helpers ----------
 
+    /**
+     * Service-def with the given access types, where the first one implies the others.
+     */
+    private static RangerServiceDef serviceDef(String name, String implyingAccessType, String... impliedAccessTypes) {
+        RangerServiceDef          ret            = new RangerServiceDef();
+        List<RangerAccessTypeDef> accessTypeDefs = new ArrayList<>();
+
+        ret.setName(name);
+
+        accessTypeDefs.add(new RangerAccessTypeDef(null, implyingAccessType, implyingAccessType, null, Arrays.asList(impliedAccessTypes)));
+
+        for (String impliedAccessType : impliedAccessTypes) {
+            accessTypeDefs.add(new RangerAccessTypeDef(null, impliedAccessType, impliedAccessType, null, null));
+        }
+
+        ret.setAccessTypes(accessTypeDefs);
+
+        return ret;
+    }
+
+    private static TreeSet<String> allowedAccessTypes(RangerPolicy policy, String user) {
+        TreeSet<String> ret = new TreeSet<>();
+
+        for (RangerPolicyItem item : policy.getPolicyItems()) {
+            if (item.getUsers().contains(user)) {
+                for (RangerPolicyItemAccess access : item.getAccesses()) {
+                    if (!Boolean.FALSE.equals(access.getIsAllowed())) {
+                        ret.add(access.getType());
+                    }
+                }
+            }
+        }
+
+        return ret;
+    }
+
     private static RangerServiceDef hiveServiceDef() {
         RangerServiceDef          ret             = new RangerServiceDef();
         List<RangerAccessTypeDef> accessTypeDefs = new ArrayList<>();
+
+        ret.setName("hive");
 
         for (String accessType : Arrays.asList("select", "update", "create", "drop", "alter", "index", "lock", "read", "write", "repladmin", "serviceadmin", "tempudfadmin", "refresh")) {
             accessTypeDefs.add(new RangerAccessTypeDef(null, accessType, accessType, null, null));

@@ -826,11 +826,67 @@ public class RangerPolicyAdminImpl implements RangerPolicyAdmin {
         ret.addAll(getAccessTypesDiff(newUserAccesses, oldUserAccesses));
         ret.addAll(getAccessTypesDiff(newGroupAccesses, oldGroupAccesses));
         ret.addAll(getAccessTypesDiff(newRoleAccesses, oldRoleAccesses));
+        ret.addAll(getDelegatedAccessTypesDiff(oldPolicy, policy, serviceDef));
 
         if (ret.isEmpty()) {
             // Empty access-type delta (delete, or updates that do not add/remove grants) must be authorized against
             // every access-type in the stored policy, not a generic _admin token.
             ret.addAll(getAllAccessTypes(oldPolicy, serviceDef));
+        }
+
+        return ret;
+    }
+
+    /**
+     * Access types for which a principal's grant option (delegateAdmin) was added or removed. Such a change modifies
+     * only these access types, so authorizing it must not require authority over the policy's other access types
+     * (e.g. revoking the grant option on select from a principal that also holds update with grant option).
+     */
+    private Set<String> getDelegatedAccessTypesDiff(RangerPolicy oldPolicy, RangerPolicy policy, RangerServiceDef serviceDef) {
+        Set<String> ret = new HashSet<>();
+
+        Map<String, Set<String>> oldUserAccesses  = new HashMap<>();
+        Map<String, Set<String>> oldGroupAccesses = new HashMap<>();
+        Map<String, Set<String>> oldRoleAccesses  = new HashMap<>();
+
+        Map<String, Set<String>> newUserAccesses  = new HashMap<>();
+        Map<String, Set<String>> newGroupAccesses = new HashMap<>();
+        Map<String, Set<String>> newRoleAccesses  = new HashMap<>();
+
+        collectAccessTypes(getDelegatedItemsView(oldPolicy), serviceDef, oldUserAccesses, oldGroupAccesses, oldRoleAccesses);
+        collectAccessTypes(getDelegatedItemsView(policy), serviceDef, newUserAccesses, newGroupAccesses, newRoleAccesses);
+
+        ret.addAll(getAccessTypesDiff(newUserAccesses, oldUserAccesses));
+        ret.addAll(getAccessTypesDiff(newGroupAccesses, oldGroupAccesses));
+        ret.addAll(getAccessTypesDiff(newRoleAccesses, oldRoleAccesses));
+
+        return ret;
+    }
+
+    /**
+     * Returns a view of the policy that has only its access-policy items that have delegateAdmin set.
+     */
+    private static RangerPolicy getDelegatedItemsView(RangerPolicy policy) {
+        RangerPolicy ret = new RangerPolicy();
+
+        ret.setPolicyType(policy.getPolicyType());
+        ret.setPolicyItems(getDelegatedItems(policy.getPolicyItems()));
+        ret.setDenyPolicyItems(getDelegatedItems(policy.getDenyPolicyItems()));
+        ret.setAllowExceptions(getDelegatedItems(policy.getAllowExceptions()));
+        ret.setDenyExceptions(getDelegatedItems(policy.getDenyExceptions()));
+
+        return ret;
+    }
+
+    private static List<RangerPolicy.RangerPolicyItem> getDelegatedItems(List<RangerPolicy.RangerPolicyItem> policyItems) {
+        List<RangerPolicy.RangerPolicyItem> ret = new ArrayList<>();
+
+        if (policyItems != null) {
+            for (RangerPolicy.RangerPolicyItem item : policyItems) {
+                if (Boolean.TRUE.equals(item.getDelegateAdmin())) {
+                    ret.add(item);
+                }
+            }
         }
 
         return ret;

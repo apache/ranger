@@ -4304,9 +4304,10 @@ public class ServiceREST {
 
             policy.setZoneName(context.zoneName);
 
-            ensureAdminAccess(policy, context.userName);
-
             if (policyUpdated) {
+                // a request that changes nothing needs no per-access-type authorization beyond the check done by the caller
+                ensureAdminAccess(policy, context.userName);
+
                 if (isGrant) {
                     ServiceRESTUtil.preserveExistingPolicyGuidForGrantUpdate(svcStore, policy);
                 }
@@ -4415,9 +4416,10 @@ public class ServiceREST {
                     RangerPolicy ret           = existingPolicy;
 
                     existingPolicy.setZoneName(zoneName);
-                    ensureAdminAccess(existingPolicy, userName);
 
                     if (policyUpdated) {
+                        ensureAdminAccess(existingPolicy, userName);
+
                         ServiceRESTUtil.preserveExistingPolicyGuidForGrantUpdate(svcStore, existingPolicy);
 
                         ret = svcStore.updatePolicy(existingPolicy);

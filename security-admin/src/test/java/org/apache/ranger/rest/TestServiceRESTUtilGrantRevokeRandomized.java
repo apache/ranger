@@ -297,6 +297,8 @@ public class TestServiceRESTUtilGrantRevokeRandomized {
         RangerServiceDef          ret            = new RangerServiceDef();
         List<RangerAccessTypeDef> accessTypeDefs = new ArrayList<>();
 
+        ret.setName("hive");
+
         for (String accessType : Arrays.asList("select", "update", "create", "drop", "alter", "index", "lock", "read", "write", "repladmin", "serviceadmin", "tempudfadmin", "refresh")) {
             accessTypeDefs.add(new RangerAccessTypeDef(null, accessType, accessType, null, null));
         }

@@ -558,6 +558,61 @@ public class TestRangerPolicyAdminImpl {
         verify(eval).getAllowedAccesses(argThat((Map<String, RangerPolicyResource> res) -> Boolean.TRUE.equals(res.get("path").getIsRecursive())), any(), any(), any(), any(), any());
     }
 
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_grantOptionChangeRequiresOnlyTheChangedAccessTypes() throws Exception {
+        // bob holds select and update, both with grant option. Revoking only the grant option on select changes only
+        // 'select': a delegated-admin holding select (but not update) may do it, one holding only update may not.
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAccessTypes("select", "update"));
+
+        when(serviceDBStore.getPolicy(26L)).thenReturn(policyWithGrantOptionItems(26L, "bob", true, true));
+
+        RangerPolicy updated = policyWithGrantOptionItems(26L, "bob", false, true);
+
+        stubDelegatedAdminAccesses("select");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+
+        stubDelegatedAdminAccesses("update");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+    }
+
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_unchangedGrantOptionsStillRequireAllAccessTypes() throws Exception {
+        // an update that changes neither access types nor grant options keeps requiring authority over every access type
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAccessTypes("select", "update"));
+
+        when(serviceDBStore.getPolicy(27L)).thenReturn(policyWithGrantOptionItems(27L, "bob", true, true));
+
+        RangerPolicy unchanged = policyWithGrantOptionItems(27L, "bob", true, true);
+
+        stubDelegatedAdminAccesses("select");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(unchanged, "alice", Collections.emptySet(), null, null));
+
+        stubDelegatedAdminAccesses("select", "update");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(unchanged, "alice", Collections.emptySet(), null, null));
+    }
+
+    private RangerPolicy policyWithGrantOptionItems(long id, String user, boolean selectGrantOption, boolean updateGrantOption) {
+        RangerPolicy p = new RangerPolicy();
+        p.setId(id);
+        p.setResources(Collections.singletonMap("db", new RangerPolicyResource("hr")));
+
+        RangerPolicyItem selectItem = new RangerPolicyItem();
+        selectItem.addUser(user);
+        selectItem.addAccess(new RangerPolicyItemAccess("select"));
+        selectItem.setDelegateAdmin(selectGrantOption);
+
+        RangerPolicyItem updateItem = new RangerPolicyItem();
+        updateItem.addUser(user);
+        updateItem.addAccess(new RangerPolicyItemAccess("update"));
+        updateItem.setDelegateAdmin(updateGrantOption);
+
+        p.setPolicyItems(new ArrayList<>(Arrays.asList(selectItem, updateItem)));
+
+        return p;
+    }
+
     private RangerServiceDef serviceDefWithAccessTypes(String... accessTypes) {
         RangerServiceDef sd = new RangerServiceDef();
         sd.setName("svc-def");

@@ -27,6 +27,7 @@ import org.apache.ranger.plugin.model.RangerPolicy.RangerPolicyItem;
 import org.apache.ranger.plugin.model.RangerPolicy.RangerPolicyItemAccess;
 import org.apache.ranger.plugin.model.RangerServiceDef;
 import org.apache.ranger.plugin.model.RangerServiceDef.RangerAccessTypeDef;
+import org.apache.ranger.plugin.store.EmbeddedServiceDefsUtil;
 import org.apache.ranger.plugin.util.GrantRevokeRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,12 +62,12 @@ public class ServiceRESTUtil {
     }
 
     /**
-     * Same as {@link #processGrantRequest(RangerPolicy, GrantRevokeRequest)}, but honors access types that imply
-     * other access types in the given service-def (e.g. Hive "all"): granting an access type that a principal
-     * already holds through an implying access type is a no-op, and granting the implying access type replaces the
-     * principal's individually granted implied access types.
+     * Same as {@link #processGrantRequest(RangerPolicy, GrantRevokeRequest)}, but honors Hive's "all", which implies
+     * other access types: granting an access type that a principal already holds through "all" is a no-op, and
+     * granting "all" replaces the principal's individually granted implied access types.
      *
-     * @param serviceDef service-def of the policy's service; when null, access types are matched by name only
+     * @param serviceDef service-def of the policy's service; access types are matched by name only when it is null
+     *                   or not Hive's
      */
     public static boolean processGrantRequest(RangerPolicy policy, GrantRevokeRequest grantRequest, RangerServiceDef serviceDef) {
         LOG.debug("==> ServiceRESTUtil.processGrantRequest()");
@@ -119,16 +120,16 @@ public class ServiceRESTUtil {
     }
 
     /**
-     * Same as {@link #processRevokeRequest(RangerPolicy, GrantRevokeRequest)}, but honors access types that imply
-     * other access types in the given service-def (e.g. Hive "all"):
+     * Same as {@link #processRevokeRequest(RangerPolicy, GrantRevokeRequest)}, but honors Hive's "all", which implies
+     * other access types:
      * <ul>
-     * <li>revoking an implied access type (select) from a principal holding the implying one (all) leaves the
-     * principal with the remaining implied access types;</li>
-     * <li>revoking the implying access type (all) also revokes the access types it implies, even when they were
-     * granted individually.</li>
+     * <li>revoking an implied access type (select) from a principal holding "all" leaves the principal with the
+     * remaining implied access types;</li>
+     * <li>revoking "all" also revokes the access types it implies, even when they were granted individually.</li>
      * </ul>
      *
-     * @param serviceDef service-def of the policy's service; when null, access types are matched by name only
+     * @param serviceDef service-def of the policy's service; access types are matched by name only when it is null
+     *                   or not Hive's
      */
     public static boolean processRevokeRequest(RangerPolicy existingRangerPolicy, GrantRevokeRequest revokeRequest, RangerServiceDef serviceDef) {
         LOG.debug("==> ServiceRESTUtil.processRevokeRequest()");
@@ -145,12 +146,13 @@ public class ServiceRESTUtil {
 
             for (PrincipalType principalType : PrincipalType.values()) {
                 for (String principal : principalType.getPrincipals(revokeRequest)) {
-                    expandImpliedAccesses(existingRangerPolicy.getPolicyItems(), existingRangerPolicy::addPolicyItem, principalType, principal, accessTypes, impliedGrants);
-                    expandImpliedAccesses(existingRangerPolicy.getDenyExceptions(), existingRangerPolicy::addDenyException, principalType, principal, accessTypes, impliedGrants);
+                    expandImpliedAccesses(existingRangerPolicy.getPolicyItems(), existingRangerPolicy::addPolicyItem, principalType, principal, accessTypes, impliedGrants, grantOptionOnly);
 
                     if (grantOptionOnly) {
+                        // only the grant option is revoked: items without a grant option and deny exceptions are not affected
                         revokeDelegateAdminFromPrincipal(existingRangerPolicy, principalType, principal, accessTypes);
                     } else {
+                        expandImpliedAccesses(existingRangerPolicy.getDenyExceptions(), existingRangerPolicy::addDenyException, principalType, principal, accessTypes, impliedGrants, false);
                         removeAccessesFromPrincipal(existingRangerPolicy.getPolicyItems(), existingRangerPolicy::addPolicyItem, principalType, principal, accessTypes, null);
                         removeAccessesFromPrincipal(existingRangerPolicy.getDenyExceptions(), existingRangerPolicy::addDenyException, principalType, principal, accessTypes, Boolean.FALSE);
                     }
@@ -782,10 +784,17 @@ public class ServiceRESTUtil {
         newItems.forEach(policy::addPolicyItem);
     }
 
+    /**
+     * Returns the access types that imply other access types, by name. Only Hive is supported: its composite "all"
+     * stands for a flat set of access types, so granting or revoking them individually is well defined. In other
+     * services an access type that implies another is an independent action (e.g. Kafka publish implies describe,
+     * Polaris implications are nested), and decomposing it would silently change unrelated permissions; for those
+     * services access types are matched by name only.
+     */
     private static Map<String, Set<String>> getImpliedGrants(RangerServiceDef serviceDef) {
         Map<String, Set<String>> ret = new HashMap<>();
 
-        if (serviceDef != null && serviceDef.getAccessTypes() != null) {
+        if (serviceDef != null && serviceDef.getAccessTypes() != null && StringUtils.equalsIgnoreCase(serviceDef.getName(), EmbeddedServiceDefsUtil.EMBEDDED_SERVICEDEF_HIVE_NAME)) {
             for (RangerAccessTypeDef accessTypeDef : serviceDef.getAccessTypes()) {
                 if (CollectionUtils.isNotEmpty(accessTypeDef.getImpliedGrants())) {
                     ret.put(accessTypeDef.getName(), new HashSet<>(accessTypeDef.getImpliedGrants()));
@@ -817,13 +826,18 @@ public class ServiceRESTUtil {
      * Replaces access types in the given items that imply a to-be-revoked access type (e.g. all) with the access types
      * they imply, so that revoking one of the implied access types leaves the others in place.
      * The principal is split out of items shared with other principals, so that only the principal's accesses are expanded.
+     * An entry of the implying access type that is not allowed (isAllowed=false) is still granted through the implying
+     * access type, so it is replaced with an allowed entry in the expanded list; the original item is not modified.
+     *
+     * @param delegatedItemsOnly expand only items with delegateAdmin set; used when only the grant option is revoked,
+     *                           so that items without a grant option are left as they are
      */
-    private static void expandImpliedAccesses(List<RangerPolicyItem> policyItems, Consumer<RangerPolicyItem> addPolicyItem, PrincipalType principalType, String principal, Set<String> accessTypesToRevoke, Map<String, Set<String>> impliedGrants) {
+    private static void expandImpliedAccesses(List<RangerPolicyItem> policyItems, Consumer<RangerPolicyItem> addPolicyItem, PrincipalType principalType, String principal, Set<String> accessTypesToRevoke, Map<String, Set<String>> impliedGrants, boolean delegatedItemsOnly) {
         if (!impliedGrants.isEmpty()) {
             List<RangerPolicyItem> newItems = new ArrayList<>();
 
             for (RangerPolicyItem policyItem : policyItems) {
-                if (principalType.getPrincipals(policyItem).contains(principal)) {
+                if (principalType.getPrincipals(policyItem).contains(principal) && (!delegatedItemsOnly || Boolean.TRUE.equals(policyItem.getDelegateAdmin()))) {
                     List<RangerPolicyItemAccess> expanded = null;
 
                     for (RangerPolicyItemAccess access : policyItem.getAccesses()) {
@@ -837,17 +851,12 @@ public class ServiceRESTUtil {
                             expanded.remove(access);
 
                             for (String impliedAccessType : new TreeSet<>(implied)) {
-                                boolean present = false;
+                                int index = indexOfAccessType(expanded, impliedAccessType);
 
-                                for (RangerPolicyItemAccess existing : expanded) {
-                                    if (StringUtils.equals(existing.getType(), impliedAccessType)) {
-                                        present = true;
-                                        break;
-                                    }
-                                }
-
-                                if (!present) {
+                                if (index < 0) {
                                     expanded.add(new RangerPolicyItemAccess(impliedAccessType, Boolean.TRUE));
+                                } else if (Boolean.FALSE.equals(expanded.get(index).getIsAllowed())) {
+                                    expanded.set(index, new RangerPolicyItemAccess(impliedAccessType, Boolean.TRUE));
                                 }
                             }
                         }
@@ -870,6 +879,19 @@ public class ServiceRESTUtil {
 
             newItems.forEach(addPolicyItem);
         }
+    }
+
+    private static int indexOfAccessType(List<RangerPolicyItemAccess> accesses, String accessType) {
+        int ret = -1;
+
+        for (int i = 0; i < accesses.size(); i++) {
+            if (StringUtils.equals(accesses.get(i).getType(), accessType)) {
+                ret = i;
+                break;
+            }
+        }
+
+        return ret;
     }
 
     private static boolean containsAnyAccessType(RangerPolicyItem policyItem, Set<String> accessTypes) {
