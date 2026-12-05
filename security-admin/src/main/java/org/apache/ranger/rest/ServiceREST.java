@@ -1202,90 +1202,9 @@ public class ServiceREST {
     public RESTResponse grantAccess(@PathParam("serviceName") String serviceName, GrantRevokeRequest grantRequest, @Context HttpServletRequest request) throws Exception {
         LOG.debug("==> ServiceREST.grantAccess({}, {})", serviceName, grantRequest);
 
-        if (grantRequest == null) {
-            throw restErrorUtil.createRESTException(HttpServletResponse.SC_BAD_REQUEST, "Grant request object is null or missing body in grant access api", false);
-        }
+        failIfGrantRequestIsNull(grantRequest);
 
-        RESTResponse     ret  = new RESTResponse();
-        RangerPerfTracer perf = null;
-
-        if (serviceUtil.isValidateHttpsAuthentication(serviceName, request)) {
-            try {
-                bizUtil.failUnauthenticatedIfNotAllowed();
-
-                if (RangerPerfTracer.isPerfTraceEnabled(PERF_LOG)) {
-                    perf = RangerPerfTracer.getPerfTracer(PERF_LOG, "ServiceREST.grantAccess(serviceName=" + serviceName + ")");
-                }
-
-                // This is an open API - dont care about who calls it. Caller is treated as privileged user
-                boolean hasAdminPrivilege = true;
-                String  loggedInUser      = null;
-
-                validateGrantRevokeRequest(grantRequest, hasAdminPrivilege, loggedInUser);
-
-                String               userName    = grantRequest.getGrantor();
-                Set<String>          userGroups  = CollectionUtils.isNotEmpty(grantRequest.getGrantorGroups()) ? grantRequest.getGrantorGroups() : userMgr.getGroupsForUser(userName);
-                String               ownerUser   = grantRequest.getOwnerUser();
-                RangerAccessResource resource    = new RangerAccessResourceImpl(getAccessResourceObjectMap(grantRequest.getResource()), ownerUser);
-                Set<String>          accessTypes = grantRequest.getAccessTypes();
-                VXUser               vxUser      = xUserService.getXUserByUserName(userName);
-
-                if ((vxUser.getUserRoleList().contains(RangerConstants.ROLE_ADMIN_AUDITOR) || vxUser.getUserRoleList().contains(RangerConstants.ROLE_KEY_ADMIN_AUDITOR)) && !bizUtil.isConfigSuperUser(userName)) {
-                    VXResponse vXResponse = new VXResponse();
-
-                    vXResponse.setStatusCode(HttpServletResponse.SC_FORBIDDEN);
-                    vXResponse.setMsgDesc("Operation denied. LoggedInUser=" + vxUser.getId() + " is not permitted to perform the action.");
-
-                    throw restErrorUtil.generateRESTException(vXResponse);
-                }
-
-                RangerService rangerService = svcStore.getServiceByName(serviceName);
-                String        zoneName      = getRangerAdminZoneName(serviceName, grantRequest);
-                boolean       isAdmin       = bizUtil.isUserRangerAdmin(userName) || bizUtil.isUserServiceAdmin(rangerService, userName) || hasAdminAccess(serviceName, zoneName, userName, userGroups, resource, accessTypes);
-
-                if (!isAdmin) {
-                    throw restErrorUtil.createGrantRevokeRESTException("User doesn't have necessary permission to grant access");
-                }
-
-                RangerPolicy policy = getExactMatchPolicyForResource(serviceName, resource, zoneName, userName);
-
-                if (policy != null) {
-                    boolean policyUpdated = ServiceRESTUtil.processGrantRequest(policy, grantRequest);
-
-                    if (policyUpdated) {
-                        policy.setZoneName(zoneName);
-
-                        ensureAdminAccess(policy, userName);
-
-                        ServiceRESTUtil.preserveExistingPolicyGuidForGrantUpdate(svcStore, policy);
-                        svcStore.updatePolicy(policy);
-                    } else {
-                        LOG.error("processGrantRequest processing failed");
-
-                        throw new Exception("processGrantRequest processing failed");
-                    }
-                } else {
-                    createRangerPolicy(serviceName, userName, zoneName, resource, grantRequest);
-                }
-            } catch (WebApplicationException excp) {
-                throw excp;
-            } catch (Throwable excp) {
-                LOG.error("grantAccess({}, {}) failed", serviceName, grantRequest, excp);
-
-                if (ServiceRESTUtil.isXPolicyUniqueConstraintViolation(excp)) {
-                    throw restErrorUtil.createRESTException(HttpServletResponse.SC_CONFLICT, ERR_CONCURRENT_GRANT_POLICY_CONFLICT, true);
-                }
-                if (ServiceRESTUtil.isOptimisticLockException(excp)) {
-                    throw restErrorUtil.createRESTException(HttpServletResponse.SC_CONFLICT, ERR_CONCURRENT_GRANT_POLICY_UPDATE, true);
-                }
-
-                throw restErrorUtil.createRESTException(excp.getMessage());
-            } finally {
-                RangerPerfTracer.log(perf);
-            }
-
-            ret.setStatusCode(RESTResponse.STATUS_SUCCESS);
-        }
+        RESTResponse ret = processGrantRevoke(true, false, serviceName, grantRequest, request);
 
         LOG.debug("<== ServiceREST.grantAccess({}, {}) :{}", serviceName, grantRequest, ret);
 
@@ -1299,90 +1218,11 @@ public class ServiceREST {
     public RESTResponse secureGrantAccess(@PathParam("serviceName") String serviceName, GrantRevokeRequest grantRequest, @Context HttpServletRequest request) throws Exception {
         LOG.debug("==> ServiceREST.secureGrantAccess({}, {})", serviceName, grantRequest);
 
-        if (grantRequest == null) {
-            throw restErrorUtil.createRESTException(HttpServletResponse.SC_BAD_REQUEST, "Grant request object is null or missing body in grant access api", false);
-        }
-
-        RESTResponse     ret  = new RESTResponse();
-        RangerPerfTracer perf = null;
+        failIfGrantRequestIsNull(grantRequest);
 
         bizUtil.blockAuditorRoleUser();
 
-        if (serviceUtil.isValidService(serviceName, request)) {
-            try {
-                if (RangerPerfTracer.isPerfTraceEnabled(PERF_LOG)) {
-                    perf = RangerPerfTracer.getPerfTracer(PERF_LOG, "ServiceREST.scureGrantAccess(serviceName=" + serviceName + ")");
-                }
-
-                XXService     xService          = daoManager.getXXService().findByName(serviceName);
-                XXServiceDef  xServiceDef       = daoManager.getXXServiceDef().getById(xService.getType());
-                RangerService rangerService     = svcStore.getServiceByName(serviceName);
-                String        loggedInUser      = bizUtil.getCurrentUserLoginId();
-                boolean       hasAdminPrivilege = bizUtil.isAdmin() || bizUtil.isUserServiceAdmin(rangerService, loggedInUser) || bizUtil.isUserAllowedForGrantRevoke(rangerService, loggedInUser);
-
-                validateGrantRevokeRequest(grantRequest, hasAdminPrivilege, loggedInUser);
-
-                String               userName    = grantRequest.getGrantor();
-                Set<String>          userGroups  = grantRequest.getGrantorGroups();
-                String               ownerUser   = grantRequest.getOwnerUser();
-                RangerAccessResource resource    = new RangerAccessResourceImpl(getAccessResourceObjectMap(grantRequest.getResource()), ownerUser);
-                Set<String>          accessTypes = grantRequest.getAccessTypes();
-                String               zoneName    = getRangerAdminZoneName(serviceName, grantRequest);
-                boolean              isAllowed   = false;
-
-                if (StringUtils.equals(xServiceDef.getImplclassname(), EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME)) {
-                    if (bizUtil.isKeyAdmin() || bizUtil.isUserAllowedForGrantRevoke(rangerService, loggedInUser)) {
-                        isAllowed = true;
-                    }
-                } else {
-                    isAllowed = bizUtil.isUserRangerAdmin(userName) || bizUtil.isUserServiceAdmin(rangerService, userName) || hasAdminAccess(serviceName, zoneName, userName, userGroups, resource, accessTypes);
-                }
-
-                if (isAllowed) {
-                    RangerPolicy policy = getExactMatchPolicyForResource(serviceName, resource, zoneName, userName);
-
-                    if (policy != null) {
-                        boolean policyUpdated = ServiceRESTUtil.processGrantRequest(policy, grantRequest);
-
-                        if (policyUpdated) {
-                            policy.setZoneName(zoneName);
-
-                            ensureAdminAccess(policy, userName);
-
-                            ServiceRESTUtil.preserveExistingPolicyGuidForGrantUpdate(svcStore, policy);
-                            svcStore.updatePolicy(policy);
-                        } else {
-                            LOG.error("processSecureGrantRequest processing failed");
-
-                            throw new Exception("processSecureGrantRequest processing failed");
-                        }
-                    } else {
-                        createRangerPolicy(serviceName, userName, zoneName, resource, grantRequest);
-                    }
-                } else {
-                    LOG.error("secureGrantAccess({}, {}) failed as User doesn't have permission to grant Policy", serviceName, grantRequest);
-
-                    throw restErrorUtil.createGrantRevokeRESTException("User doesn't have necessary permission to grant access");
-                }
-            } catch (WebApplicationException excp) {
-                throw excp;
-            } catch (Throwable excp) {
-                LOG.error("secureGrantAccess({}, {}) failed", serviceName, grantRequest, excp);
-
-                if (ServiceRESTUtil.isXPolicyUniqueConstraintViolation(excp)) {
-                    throw restErrorUtil.createRESTException(HttpServletResponse.SC_CONFLICT, ERR_CONCURRENT_GRANT_POLICY_CONFLICT, true);
-                }
-                if (ServiceRESTUtil.isOptimisticLockException(excp)) {
-                    throw restErrorUtil.createRESTException(HttpServletResponse.SC_CONFLICT, ERR_CONCURRENT_GRANT_POLICY_UPDATE, true);
-                }
-
-                throw restErrorUtil.createRESTException(excp.getMessage());
-            } finally {
-                RangerPerfTracer.log(perf);
-            }
-
-            ret.setStatusCode(RESTResponse.STATUS_SUCCESS);
-        }
+        RESTResponse ret = processGrantRevoke(true, true, serviceName, grantRequest, request);
 
         LOG.debug("<== ServiceREST.secureGrantAccess({}, {}) :{}", serviceName, grantRequest, ret);
 
@@ -1396,77 +1236,8 @@ public class ServiceREST {
     public RESTResponse revokeAccess(@PathParam("serviceName") String serviceName, GrantRevokeRequest revokeRequest, @Context HttpServletRequest request) throws Exception {
         LOG.debug("==> ServiceREST.revokeAccess({}, {})", serviceName, revokeRequest);
 
-        RESTResponse     ret  = new RESTResponse();
-        RangerPerfTracer perf = null;
-
-        if (revokeRequest != null) {
-            if (serviceUtil.isValidateHttpsAuthentication(serviceName, request)) {
-                try {
-                    bizUtil.failUnauthenticatedIfNotAllowed();
-
-                    if (RangerPerfTracer.isPerfTraceEnabled(PERF_LOG)) {
-                        perf = RangerPerfTracer.getPerfTracer(PERF_LOG, "ServiceREST.revokeAccess(serviceName=" + serviceName + ")");
-                    }
-
-                    // This is an open API - dont care about who calls it. Caller is treated as privileged user
-                    boolean hasAdminPrivilege = true;
-                    String  loggedInUser      = null;
-
-                    validateGrantRevokeRequest(revokeRequest, hasAdminPrivilege, loggedInUser);
-
-                    String               userName    = revokeRequest.getGrantor();
-                    Set<String>          userGroups  = CollectionUtils.isNotEmpty(revokeRequest.getGrantorGroups()) ? revokeRequest.getGrantorGroups() : userMgr.getGroupsForUser(userName);
-                    String               ownerUser   = revokeRequest.getOwnerUser();
-                    RangerAccessResource resource    = new RangerAccessResourceImpl(getAccessResourceObjectMap(revokeRequest.getResource()), ownerUser);
-                    Set<String>          accessTypes = revokeRequest.getAccessTypes();
-                    VXUser               vxUser      = xUserService.getXUserByUserName(userName);
-
-                    if ((vxUser.getUserRoleList().contains(RangerConstants.ROLE_ADMIN_AUDITOR) || vxUser.getUserRoleList().contains(RangerConstants.ROLE_KEY_ADMIN_AUDITOR)) && !bizUtil.isConfigSuperUser(userName)) {
-                        VXResponse vXResponse = new VXResponse();
-
-                        vXResponse.setStatusCode(HttpServletResponse.SC_FORBIDDEN);
-                        vXResponse.setMsgDesc("Operation denied. LoggedInUser=" + vxUser.getId() + " is not permitted to perform the action.");
-
-                        throw restErrorUtil.generateRESTException(vXResponse);
-                    }
-
-                    RangerService rangerService = svcStore.getServiceByName(serviceName);
-                    String        zoneName      = getRangerAdminZoneName(serviceName, revokeRequest);
-                    boolean       isAdmin       = bizUtil.isUserRangerAdmin(userName) || bizUtil.isUserServiceAdmin(rangerService, userName) || hasAdminAccess(serviceName, zoneName, userName, userGroups, resource, accessTypes);
-
-                    if (!isAdmin) {
-                        throw restErrorUtil.createGrantRevokeRESTException("User doesn't have necessary permission to revoke access");
-                    }
-
-                    RangerPolicy policy = getExactMatchPolicyForResource(serviceName, resource, zoneName, userName);
-
-                    if (policy != null) {
-                        boolean policyUpdated = ServiceRESTUtil.processRevokeRequest(policy, revokeRequest);
-
-                        if (policyUpdated) {
-                            policy.setZoneName(zoneName);
-
-                            ensureAdminAccess(policy, userName);
-
-                            svcStore.updatePolicy(policy);
-                        } else {
-                            LOG.error("processRevokeRequest processing failed");
-                            throw new Exception("processRevokeRequest processing failed");
-                        }
-                    }
-                } catch (WebApplicationException excp) {
-                    throw excp;
-                } catch (Throwable excp) {
-                    LOG.error("secureGrantAccess({}, {}) failed", serviceName, revokeRequest, excp);
-
-                    throw restErrorUtil.createRESTException(excp.getMessage());
-                } finally {
-                    RangerPerfTracer.log(perf);
-                }
-
-                ret.setStatusCode(RESTResponse.STATUS_SUCCESS);
-            }
-        }
+        // a revoke request without a body is ignored
+        RESTResponse ret = revokeRequest != null ? processGrantRevoke(false, false, serviceName, revokeRequest, request) : new RESTResponse();
 
         LOG.debug("<== ServiceREST.revokeAccess({}, {}) :{}", serviceName, revokeRequest, ret);
 
@@ -1480,78 +1251,10 @@ public class ServiceREST {
     public RESTResponse secureRevokeAccess(@PathParam("serviceName") String serviceName, GrantRevokeRequest revokeRequest, @Context HttpServletRequest request) throws Exception {
         LOG.debug("==> ServiceREST.secureRevokeAccess({}, {})", serviceName, revokeRequest);
 
-        RESTResponse     ret  = new RESTResponse();
-        RangerPerfTracer perf = null;
-
         bizUtil.blockAuditorRoleUser();
 
-        if (revokeRequest != null) {
-            if (serviceUtil.isValidService(serviceName, request)) {
-                try {
-                    if (RangerPerfTracer.isPerfTraceEnabled(PERF_LOG)) {
-                        perf = RangerPerfTracer.getPerfTracer(PERF_LOG, "ServiceREST.secureRevokeAccess(serviceName=" + serviceName + ")");
-                    }
-
-                    XXService     xService          = daoManager.getXXService().findByName(serviceName);
-                    XXServiceDef  xServiceDef       = daoManager.getXXServiceDef().getById(xService.getType());
-                    RangerService rangerService     = svcStore.getServiceByName(serviceName);
-                    String        loggedInUser      = bizUtil.getCurrentUserLoginId();
-                    boolean       hasAdminPrivilege = bizUtil.isAdmin() || bizUtil.isUserServiceAdmin(rangerService, loggedInUser) || bizUtil.isUserAllowedForGrantRevoke(rangerService, loggedInUser);
-
-                    validateGrantRevokeRequest(revokeRequest, hasAdminPrivilege, loggedInUser);
-
-                    String               userName    = revokeRequest.getGrantor();
-                    Set<String>          userGroups  = revokeRequest.getGrantorGroups();
-                    String               ownerUser   = revokeRequest.getOwnerUser();
-                    RangerAccessResource resource    = new RangerAccessResourceImpl(getAccessResourceObjectMap(revokeRequest.getResource()), ownerUser);
-                    Set<String>          accessTypes = revokeRequest.getAccessTypes();
-                    String               zoneName    = getRangerAdminZoneName(serviceName, revokeRequest);
-                    boolean              isAllowed   = false;
-
-                    if (StringUtils.equals(xServiceDef.getImplclassname(), EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME)) {
-                        if (bizUtil.isKeyAdmin() || bizUtil.isUserAllowedForGrantRevoke(rangerService, loggedInUser)) {
-                            isAllowed = true;
-                        }
-                    } else {
-                        isAllowed = bizUtil.isUserRangerAdmin(userName) || bizUtil.isUserServiceAdmin(rangerService, userName) || hasAdminAccess(serviceName, zoneName, userName, userGroups, resource, accessTypes);
-                    }
-
-                    if (isAllowed) {
-                        RangerPolicy policy = getExactMatchPolicyForResource(serviceName, resource, zoneName, userName);
-
-                        if (policy != null) {
-                            boolean policyUpdated = ServiceRESTUtil.processRevokeRequest(policy, revokeRequest);
-
-                            if (policyUpdated) {
-                                policy.setZoneName(zoneName);
-
-                                ensureAdminAccess(policy, userName);
-
-                                svcStore.updatePolicy(policy);
-                            } else {
-                                LOG.error("processSecureRevokeRequest processing failed");
-
-                                throw new Exception("processSecureRevokeRequest processing failed");
-                            }
-                        }
-                    } else {
-                        LOG.error("secureRevokeAccess({}, {}) failed as User doesn't have permission to revoke Policy", serviceName, revokeRequest);
-
-                        throw restErrorUtil.createGrantRevokeRESTException("User doesn't have necessary permission to revoke access");
-                    }
-                } catch (WebApplicationException excp) {
-                    throw excp;
-                } catch (Throwable excp) {
-                    LOG.error("secureRevokeAccess({}, {}) failed", serviceName, revokeRequest, excp);
-
-                    throw restErrorUtil.createRESTException(excp.getMessage());
-                } finally {
-                    RangerPerfTracer.log(perf);
-                }
-
-                ret.setStatusCode(RESTResponse.STATUS_SUCCESS);
-            }
-        }
+        // a revoke request without a body is ignored
+        RESTResponse ret = revokeRequest != null ? processGrantRevoke(false, true, serviceName, revokeRequest, request) : new RESTResponse();
 
         LOG.debug("<== ServiceREST.secureRevokeAccess({}, {}) :{}", serviceName, revokeRequest, ret);
 
@@ -4252,6 +3955,12 @@ public class ServiceREST {
         return RangerPolicyAdminCacheForEngineOptions.getInstance().getServicePoliciesAdmin(serviceName, svcStore, zoneStore, roleDBStore, defaultAdminOptions);
     }
 
+    private RangerServiceDef getServiceDefFromPolicyAdmin(String serviceName) {
+        RangerPolicyAdmin policyAdmin = getPolicyAdmin(serviceName);
+
+        return policyAdmin != null ? policyAdmin.getServiceDef() : null;
+    }
+
     private HashMap<String, Object> getCSRFPropertiesMap(HttpServletRequest request) {
         HashMap<String, Object> map = new HashMap<>();
 
@@ -4458,6 +4167,188 @@ public class ServiceREST {
         return rangerService;
     }
 
+    private void failIfGrantRequestIsNull(GrantRevokeRequest grantRequest) {
+        if (grantRequest == null) {
+            throw restErrorUtil.createRESTException(HttpServletResponse.SC_BAD_REQUEST, "Grant request object is null or missing body in grant access api", false);
+        }
+    }
+
+    /**
+     * Common flow of the grant/revoke APIs, open (grantor specified in the request, caller treated as privileged) and
+     * secure (grantor validated against the logged-in user).
+     *
+     * @return response with success status, if the service passed the API's service validation
+     */
+    private RESTResponse processGrantRevoke(boolean isGrant, boolean isSecure, String serviceName, GrantRevokeRequest grantRevokeRequest, HttpServletRequest request) {
+        RESTResponse ret         = new RESTResponse();
+        boolean      isValidCall = isSecure ? serviceUtil.isValidService(serviceName, request) : serviceUtil.isValidateHttpsAuthentication(serviceName, request);
+
+        if (isValidCall) {
+            String           apiName = getGrantRevokeApiName(isGrant, isSecure);
+            RangerPerfTracer perf    = null;
+
+            try {
+                if (!isSecure) {
+                    bizUtil.failUnauthenticatedIfNotAllowed();
+                }
+
+                if (RangerPerfTracer.isPerfTraceEnabled(PERF_LOG)) {
+                    perf = RangerPerfTracer.getPerfTracer(PERF_LOG, "ServiceREST." + apiName + "(serviceName=" + serviceName + ")");
+                }
+
+                GrantRevokeContext context = isSecure ? authorizeSecureGrantRevoke(serviceName, grantRevokeRequest) : authorizeOpenGrantRevoke(serviceName, grantRevokeRequest);
+
+                if (context.isAllowed) {
+                    applyGrantRevoke(isGrant, apiName, serviceName, grantRevokeRequest, context);
+                } else {
+                    if (isSecure) {
+                        LOG.error("{}({}, {}) failed as User doesn't have permission to {} Policy", apiName, serviceName, grantRevokeRequest, isGrant ? "grant" : "revoke");
+                    }
+
+                    throw restErrorUtil.createGrantRevokeRESTException("User doesn't have necessary permission to " + (isGrant ? "grant" : "revoke") + " access");
+                }
+            } catch (WebApplicationException excp) {
+                throw excp;
+            } catch (Throwable excp) {
+                LOG.error("{}({}, {}) failed", apiName, serviceName, grantRevokeRequest, excp);
+
+                throw toGrantRevokeRESTException(excp, isGrant);
+            } finally {
+                RangerPerfTracer.log(perf);
+            }
+
+            ret.setStatusCode(RESTResponse.STATUS_SUCCESS);
+        }
+
+        return ret;
+    }
+
+    private String getGrantRevokeApiName(boolean isGrant, boolean isSecure) {
+        final String ret;
+
+        if (isGrant) {
+            ret = isSecure ? "secureGrantAccess" : "grantAccess";
+        } else {
+            ret = isSecure ? "secureRevokeAccess" : "revokeAccess";
+        }
+
+        return ret;
+    }
+
+    /**
+     * Open API - caller is not authenticated against the grantor; the grantor is treated as specified in the request.
+     */
+    private GrantRevokeContext authorizeOpenGrantRevoke(String serviceName, GrantRevokeRequest grantRevokeRequest) throws Exception {
+        validateGrantRevokeRequest(grantRevokeRequest, true, null);
+
+        String               userName    = grantRevokeRequest.getGrantor();
+        Set<String>          userGroups  = CollectionUtils.isNotEmpty(grantRevokeRequest.getGrantorGroups()) ? grantRevokeRequest.getGrantorGroups() : userMgr.getGroupsForUser(userName);
+        RangerAccessResource resource    = new RangerAccessResourceImpl(getAccessResourceObjectMap(grantRevokeRequest.getResource()), grantRevokeRequest.getOwnerUser());
+        Set<String>          accessTypes = grantRevokeRequest.getAccessTypes();
+        VXUser               vxUser      = xUserService.getXUserByUserName(userName);
+
+        if ((vxUser.getUserRoleList().contains(RangerConstants.ROLE_ADMIN_AUDITOR) || vxUser.getUserRoleList().contains(RangerConstants.ROLE_KEY_ADMIN_AUDITOR)) && !bizUtil.isConfigSuperUser(userName)) {
+            VXResponse vXResponse = new VXResponse();
+
+            vXResponse.setStatusCode(HttpServletResponse.SC_FORBIDDEN);
+            vXResponse.setMsgDesc("Operation denied. LoggedInUser=" + vxUser.getId() + " is not permitted to perform the action.");
+
+            throw restErrorUtil.generateRESTException(vXResponse);
+        }
+
+        RangerService rangerService = svcStore.getServiceByName(serviceName);
+        String        zoneName      = getRangerAdminZoneName(serviceName, grantRevokeRequest);
+        boolean       isAllowed     = bizUtil.isUserRangerAdmin(userName) || bizUtil.isUserServiceAdmin(rangerService, userName) || hasAdminAccess(serviceName, zoneName, userName, userGroups, resource, accessTypes);
+
+        return new GrantRevokeContext(userName, zoneName, resource, isAllowed);
+    }
+
+    /**
+     * Secure API - grantor is validated against the logged-in user, unless the logged-in user is an admin.
+     */
+    private GrantRevokeContext authorizeSecureGrantRevoke(String serviceName, GrantRevokeRequest grantRevokeRequest) throws Exception {
+        XXService     xService          = daoManager.getXXService().findByName(serviceName);
+        XXServiceDef  xServiceDef       = daoManager.getXXServiceDef().getById(xService.getType());
+        RangerService rangerService     = svcStore.getServiceByName(serviceName);
+        String        loggedInUser      = bizUtil.getCurrentUserLoginId();
+        boolean       hasAdminPrivilege = bizUtil.isAdmin() || bizUtil.isUserServiceAdmin(rangerService, loggedInUser) || bizUtil.isUserAllowedForGrantRevoke(rangerService, loggedInUser);
+
+        validateGrantRevokeRequest(grantRevokeRequest, hasAdminPrivilege, loggedInUser);
+
+        String               userName    = grantRevokeRequest.getGrantor();
+        Set<String>          userGroups  = grantRevokeRequest.getGrantorGroups();
+        RangerAccessResource resource    = new RangerAccessResourceImpl(getAccessResourceObjectMap(grantRevokeRequest.getResource()), grantRevokeRequest.getOwnerUser());
+        Set<String>          accessTypes = grantRevokeRequest.getAccessTypes();
+        String               zoneName    = getRangerAdminZoneName(serviceName, grantRevokeRequest);
+        boolean              isAllowed;
+
+        if (StringUtils.equals(xServiceDef.getImplclassname(), EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME)) {
+            isAllowed = bizUtil.isKeyAdmin() || bizUtil.isUserAllowedForGrantRevoke(rangerService, loggedInUser);
+        } else {
+            isAllowed = bizUtil.isUserRangerAdmin(userName) || bizUtil.isUserServiceAdmin(rangerService, userName) || hasAdminAccess(serviceName, zoneName, userName, userGroups, resource, accessTypes);
+        }
+
+        return new GrantRevokeContext(userName, zoneName, resource, isAllowed);
+    }
+
+    /**
+     * Applies the grant/revoke to the policy with exact-match resource; a grant creates the policy, if none exists.
+     * The policy is updated only if the request changes its permissions.
+     */
+    private void applyGrantRevoke(boolean isGrant, String apiName, String serviceName, GrantRevokeRequest grantRevokeRequest, GrantRevokeContext context) throws Exception {
+        RangerPolicy policy = getExactMatchPolicyForResource(serviceName, context.resource, context.zoneName, context.userName);
+
+        if (policy != null) {
+            RangerServiceDef serviceDef    = getServiceDefFromPolicyAdmin(serviceName);
+            boolean          policyUpdated = isGrant ? ServiceRESTUtil.processGrantRequest(policy, grantRevokeRequest, serviceDef) : ServiceRESTUtil.processRevokeRequest(policy, grantRevokeRequest, serviceDef);
+
+            policy.setZoneName(context.zoneName);
+
+            ensureAdminAccess(policy, context.userName);
+
+            if (policyUpdated) {
+                if (isGrant) {
+                    ServiceRESTUtil.preserveExistingPolicyGuidForGrantUpdate(svcStore, policy);
+                }
+
+                svcStore.updatePolicy(policy);
+            } else {
+                LOG.debug("{}(): policy(id={}) is not changed by the request; update skipped", apiName, policy.getId());
+            }
+        } else if (isGrant) {
+            createRangerPolicy(serviceName, context.userName, context.zoneName, context.resource, grantRevokeRequest);
+        }
+    }
+
+    private WebApplicationException toGrantRevokeRESTException(Throwable excp, boolean isGrant) {
+        final WebApplicationException ret;
+
+        // concurrent grants can conflict on policy creation/update
+        if (isGrant && ServiceRESTUtil.isXPolicyUniqueConstraintViolation(excp)) {
+            ret = restErrorUtil.createRESTException(HttpServletResponse.SC_CONFLICT, ERR_CONCURRENT_GRANT_POLICY_CONFLICT, true);
+        } else if (isGrant && ServiceRESTUtil.isOptimisticLockException(excp)) {
+            ret = restErrorUtil.createRESTException(HttpServletResponse.SC_CONFLICT, ERR_CONCURRENT_GRANT_POLICY_UPDATE, true);
+        } else {
+            ret = restErrorUtil.createRESTException(excp.getMessage());
+        }
+
+        return ret;
+    }
+
+    private static final class GrantRevokeContext {
+        private final String               userName;
+        private final String               zoneName;
+        private final RangerAccessResource resource;
+        private final boolean              isAllowed;
+
+        private GrantRevokeContext(String userName, String zoneName, RangerAccessResource resource, boolean isAllowed) {
+            this.userName  = userName;
+            this.zoneName  = zoneName;
+            this.resource  = resource;
+            this.isAllowed = isAllowed;
+        }
+    }
+
     private RangerPolicy createRangerPolicy(String serviceName, String userName, String zoneName, RangerAccessResource resource, GrantRevokeRequest grantRequest) throws Exception {
         RangerPolicy policy = new RangerPolicy();
         String       guid   = guidUtil.genGUID();
@@ -4519,19 +4410,23 @@ public class ServiceREST {
                             serviceName, zoneName, signature);
                 }
 
-                if (existingPolicy != null && ServiceRESTUtil.processGrantRequest(existingPolicy, grantRequest)) {
+                if (existingPolicy != null) {
+                    boolean      policyUpdated = ServiceRESTUtil.processGrantRequest(existingPolicy, grantRequest, getServiceDefFromPolicyAdmin(serviceName));
+                    RangerPolicy ret           = existingPolicy;
+
                     existingPolicy.setZoneName(zoneName);
                     ensureAdminAccess(existingPolicy, userName);
-                    ServiceRESTUtil.preserveExistingPolicyGuidForGrantUpdate(svcStore, existingPolicy);
-                    RangerPolicy updatedPolicy = svcStore.updatePolicy(existingPolicy);
 
-                    LOG.debug("createRangerPolicy: merge succeeded after signature conflict. serviceName={}, zoneName={}, policyId={}",
-                            serviceName, zoneName, existingPolicy.getId());
+                    if (policyUpdated) {
+                        ServiceRESTUtil.preserveExistingPolicyGuidForGrantUpdate(svcStore, existingPolicy);
 
-                    return updatedPolicy;
-                } else if (existingPolicy != null) {
-                    LOG.error("createRangerPolicy: processGrantRequest returned false while merging conflicting create request. serviceName={}, zoneName={}, policyId={}",
-                            serviceName, zoneName, existingPolicy.getId());
+                        ret = svcStore.updatePolicy(existingPolicy);
+                    }
+
+                    LOG.debug("createRangerPolicy: merge succeeded after signature conflict. serviceName={}, zoneName={}, policyId={}, policyUpdated={}",
+                            serviceName, zoneName, existingPolicy.getId(), policyUpdated);
+
+                    return ret;
                 }
             }
 
