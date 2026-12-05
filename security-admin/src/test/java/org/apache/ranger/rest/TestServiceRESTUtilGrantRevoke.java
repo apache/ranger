@@ -403,6 +403,52 @@ public class TestServiceRESTUtilGrantRevoke {
     }
 
     @Test
+    public void testGrantAllWithGrantOptionToHolderOfEveryImpliedAccessWithGrantOptionIsPersisted() {
+        // holding every access type that all implies is not holding all: all is what authorizes granting or revoking all,
+        // so GRANT ALL WITH GRANT OPTION must be recorded as such rather than treated as unchanged
+        RangerPolicy policy = policy(item(users("u"), accesses("select", "update", "create", "drop", "alter", "index", "lock", "read", "write", "repladmin", "serviceadmin", "refresh"), true));
+
+        assertTrue(ServiceRESTUtil.processGrantRequest(policy, grant(users("u"), accesses("all"), true), hiveServiceDef()));
+        assertEquals(entries("user:u [all] da=true"), allowEntries(policy));
+    }
+
+    @Test
+    public void testGrantAllRemovesImpliedAccessFromAllowException() {
+        // an allow-exception on select would keep blocking select after GRANT ALL
+        RangerPolicy policy = policy(item(users("u"), accesses("update"), false));
+
+        policy.addAllowException(item(users("u"), accesses("select"), false));
+
+        assertTrue(ServiceRESTUtil.processGrantRequest(policy, grant(users("u"), accesses("all"), false), hiveServiceDef()));
+        assertEquals(entries("user:u [all] da=false"), allowEntries(policy));
+        assertTrue(policy.getAllowExceptions().isEmpty());
+    }
+
+    @Test
+    public void testGrantImpliedAccessRemovesItFromAllowExceptionOfAll() {
+        // GRANT SELECT overrides select in an allow-exception on all; the other access types stay excepted
+        RangerPolicy policy = policy();
+
+        policy.addAllowException(item(users("u"), accesses("all"), false));
+
+        assertTrue(ServiceRESTUtil.processGrantRequest(policy, grant(users("u"), accesses("select"), false), hiveServiceDef()));
+        assertEquals(entries("user:u [alter, create, drop, index, lock, read, refresh, repladmin, serviceadmin, update, write] da=false"), entries(policy.getAllowExceptions()));
+        assertEquals(entries("user:u [select] da=false"), allowEntries(policy));
+    }
+
+    @Test
+    public void testGrantImpliedAccessDoesNotTouchAllowExceptionsOfNonHiveService() {
+        RangerServiceDef serviceDef = serviceDef("kafka", "publish", "describe");
+        RangerPolicy     policy     = policy();
+
+        policy.addAllowException(item(users("u"), accesses("publish"), false));
+
+        ServiceRESTUtil.processGrantRequest(policy, grant(users("u"), accesses("describe"), false), serviceDef);
+
+        assertEquals(entries("user:u [publish] da=false"), entries(policy.getAllowExceptions()));
+    }
+
+    @Test
     public void testGrantOfImpliedAccessWithGrantOptionToHolderOfAllWithoutIt() {
         // GRANT SELECT ... WITH GRANT OPTION, where u holds ALL without grant option
         RangerPolicy policy = policy(item(users("u"), accesses("all"), false));

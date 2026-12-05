@@ -494,9 +494,10 @@ public class ServiceRESTUtil {
     /**
      * Returns the effective permissions of the policy as a set of (term, principal, accessType, delegateAdmin, conditions)
      * entries; independent of how principals are grouped into policy items and compared by effective permission rather
-     * than by stored access name: an access type that implies others (Hive's all) stands for the access types it implies, and the grant
-     * option of an access type is combined (logical or) over all items of the same term, principal and conditions.
-     * An access type that is held both through "all" and individually is therefore a single permission.
+     * than by stored access name: an access type that implies others (Hive's all) also stands for the access types it
+     * implies, and the grant option of an access type is combined (logical or) over all items of the same term,
+     * principal and conditions. An access type that is held both through "all" and individually is therefore a single
+     * permission, while "all" and the access types it implies, held individually, are not the same permission.
      */
     static Set<String> getPermissionSet(RangerPolicy policy, Map<String, Set<String>> impliedGrants) {
         Map<String, Boolean> permissions = new HashMap<>();
@@ -522,10 +523,12 @@ public class ServiceRESTUtil {
             for (String accessType : getAllowedAccessTypes(policyItem)) {
                 Set<String> implied = impliedGrants.get(accessType);
 
+                // the implying access type itself is kept next to what it implies: holding all is not the same as holding
+                // every access type it implies, since all is what authorizes granting or revoking all
+                accessTypes.add(accessType);
+
                 if (implied != null) {
                     accessTypes.addAll(implied);
-                } else {
-                    accessTypes.add(accessType);
                 }
             }
 
@@ -584,12 +587,19 @@ public class ServiceRESTUtil {
         if (enforceTermInterplay) {
             switch (termType) {
                 case ALLOW:
-                    // allowed accesses override the principal's own deny and allow-exception entries
-                    if (removeAccessesFromPrincipal(policy.getDenyPolicyItems(), policy::addDenyPolicyItem, principalType, principal, accessTypes, null)) {
+                    // allowed accesses override the principal's own deny and allow-exception entries; where an access
+                    // type implies others (Hive's all) that covers what it implies, and an entry of an implying access
+                    // type is decomposed so that granting one of the implied access types overrides it too
+                    Set<String> overridden = addImpliedAccessTypes(accessTypes, impliedGrants);
+
+                    expandImpliedAccesses(policy.getDenyPolicyItems(), policy::addDenyPolicyItem, principalType, principal, overridden, impliedGrants, false);
+
+                    if (removeAccessesFromPrincipal(policy.getDenyPolicyItems(), policy::addDenyPolicyItem, principalType, principal, overridden, null)) {
                         mergeIntoPrincipal(policy, PolicyTermType.DENY_EXCEPTIONS, principalType, principal, accessTypes, delegateAdmin, Collections.emptyMap());
                     }
 
-                    removeAccessesFromPrincipal(policy.getAllowExceptions(), policy::addAllowException, principalType, principal, accessTypes, null);
+                    expandImpliedAccesses(policy.getAllowExceptions(), policy::addAllowException, principalType, principal, overridden, impliedGrants, false);
+                    removeAccessesFromPrincipal(policy.getAllowExceptions(), policy::addAllowException, principalType, principal, overridden, null);
                     break;
                 case DENY:
                     // denied accesses override the principal's own allow and deny-exception entries
