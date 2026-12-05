@@ -380,6 +380,29 @@ public class TestServiceRESTUtilGrantRevoke {
     }
 
     @Test
+    public void testGrantOfImpliedAccessToHolderOfAllAndRedundantEntryIsNoOp() {
+        // u holds ALL and, redundantly, SELECT; compacting the redundant entry away does not change what u may do
+        RangerPolicy policy = policy(item(users("u"), accesses("all"), false), item(users("u"), accesses("select"), false));
+
+        assertFalse(ServiceRESTUtil.processGrantRequest(policy, grant(users("u"), accesses("select"), false), hiveServiceDef()));
+        assertEquals(entries("user:u [all] da=false"), allowEntries(policy));
+    }
+
+    @Test
+    public void testGrantOfImpliedAccessToHolderOfAllWithGrantOptionAndRedundantEntryIsNoOp() {
+        RangerPolicy policy = policy(item(users("u"), accesses("all"), true), item(users("u"), accesses("select"), false));
+
+        assertFalse(ServiceRESTUtil.processGrantRequest(policy, grant(users("u"), accesses("select"), false), hiveServiceDef()));
+    }
+
+    @Test
+    public void testRevokeOfAccessNotHeldFromHolderOfAllAndRedundantEntryIsNoOp() {
+        RangerPolicy policy = policy(item(users("u"), accesses("all"), false), item(users("u"), accesses("select"), false));
+
+        assertFalse(ServiceRESTUtil.processRevokeRequest(policy, revoke(users("u"), accesses("tempudfadmin"), false), hiveServiceDef()));
+    }
+
+    @Test
     public void testGrantOfImpliedAccessWithGrantOptionToHolderOfAllWithoutIt() {
         // GRANT SELECT ... WITH GRANT OPTION, where u holds ALL without grant option
         RangerPolicy policy = policy(item(users("u"), accesses("all"), false));

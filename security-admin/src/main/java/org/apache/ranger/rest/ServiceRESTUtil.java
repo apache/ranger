@@ -72,7 +72,8 @@ public class ServiceRESTUtil {
     public static boolean processGrantRequest(RangerPolicy policy, GrantRevokeRequest grantRequest, RangerServiceDef serviceDef) {
         LOG.debug("==> ServiceRESTUtil.processGrantRequest()");
 
-        Set<String> permissionsBefore = getPermissionSet(policy);
+        Map<String, Set<String>> impliedGrants    = getImpliedGrants(serviceDef);
+        Set<String>              permissionsBefore = getPermissionSet(policy, impliedGrants);
 
         // replace all existing privileges for users, groups, and roles
         if (grantRequest.getReplaceExistingPermissions()) {
@@ -90,8 +91,6 @@ public class ServiceRESTUtil {
 
             combinePolicy(policy, appliedPolicy);
         } else {
-            Map<String, Set<String>> impliedGrants = getImpliedGrants(serviceDef);
-
             for (PrincipalType principalType : PrincipalType.values()) {
                 for (String principal : principalType.getPrincipals(grantRequest)) {
                     grantToPrincipal(policy, principalType, principal, accessTypes, delegateAdmin, impliedGrants);
@@ -101,7 +100,7 @@ public class ServiceRESTUtil {
             compactPolicy(policy);
         }
 
-        boolean policyUpdated = !permissionsBefore.equals(getPermissionSet(policy));
+        boolean policyUpdated = !permissionsBefore.equals(getPermissionSet(policy, impliedGrants));
 
         LOG.debug("<== ServiceRESTUtil.processGrantRequest() : {}", policyUpdated);
 
@@ -134,13 +133,13 @@ public class ServiceRESTUtil {
     public static boolean processRevokeRequest(RangerPolicy existingRangerPolicy, GrantRevokeRequest revokeRequest, RangerServiceDef serviceDef) {
         LOG.debug("==> ServiceRESTUtil.processRevokeRequest()");
 
-        Set<String> permissionsBefore = getPermissionSet(existingRangerPolicy);
+        Map<String, Set<String>> impliedGrants    = getImpliedGrants(serviceDef);
+        Set<String>              permissionsBefore = getPermissionSet(existingRangerPolicy, impliedGrants);
 
         // remove all existing privileges for users and groups
         if (revokeRequest.getReplaceExistingPermissions()) {
             removeUsersGroupsAndRolesFromPolicy(existingRangerPolicy, revokeRequest.getUsers(), revokeRequest.getGroups(), revokeRequest.getRoles());
         } else {
-            Map<String, Set<String>> impliedGrants   = getImpliedGrants(serviceDef);
             Set<String>              accessTypes     = addImpliedAccessTypes(revokeRequest.getAccessTypes(), impliedGrants);
             boolean                  grantOptionOnly = Boolean.TRUE.equals(revokeRequest.getDelegateAdmin());
 
@@ -162,7 +161,7 @@ public class ServiceRESTUtil {
             compactPolicy(existingRangerPolicy);
         }
 
-        boolean policyUpdated = !permissionsBefore.equals(getPermissionSet(existingRangerPolicy));
+        boolean policyUpdated = !permissionsBefore.equals(getPermissionSet(existingRangerPolicy, impliedGrants));
 
         LOG.debug("<== ServiceRESTUtil.processRevokeRequest() : {}", policyUpdated);
 
@@ -494,33 +493,52 @@ public class ServiceRESTUtil {
 
     /**
      * Returns the effective permissions of the policy as a set of (term, principal, accessType, delegateAdmin, conditions)
-     * entries; independent of how principals are grouped into policy items.
+     * entries; independent of how principals are grouped into policy items and compared by effective permission rather
+     * than by stored access name: an access type that implies others (Hive's all) stands for the access types it implies, and the grant
+     * option of an access type is combined (logical or) over all items of the same term, principal and conditions.
+     * An access type that is held both through "all" and individually is therefore a single permission.
      */
-    static Set<String> getPermissionSet(RangerPolicy policy) {
+    static Set<String> getPermissionSet(RangerPolicy policy, Map<String, Set<String>> impliedGrants) {
+        Map<String, Boolean> permissions = new HashMap<>();
+
+        addPermissions(permissions, PolicyTermType.ALLOW, policy.getPolicyItems(), impliedGrants);
+        addPermissions(permissions, PolicyTermType.DENY, policy.getDenyPolicyItems(), impliedGrants);
+        addPermissions(permissions, PolicyTermType.ALLOW_EXCEPTIONS, policy.getAllowExceptions(), impliedGrants);
+        addPermissions(permissions, PolicyTermType.DENY_EXCEPTIONS, policy.getDenyExceptions(), impliedGrants);
+
         Set<String> ret = new HashSet<>();
 
-        addPermissions(ret, PolicyTermType.ALLOW, policy.getPolicyItems());
-        addPermissions(ret, PolicyTermType.DENY, policy.getDenyPolicyItems());
-        addPermissions(ret, PolicyTermType.ALLOW_EXCEPTIONS, policy.getAllowExceptions());
-        addPermissions(ret, PolicyTermType.DENY_EXCEPTIONS, policy.getDenyExceptions());
+        for (Map.Entry<String, Boolean> entry : permissions.entrySet()) {
+            ret.add(entry.getKey() + "|delegateAdmin=" + entry.getValue());
+        }
 
         return ret;
     }
 
-    private static void addPermissions(Set<String> permissions, PolicyTermType termType, List<RangerPolicyItem> policyItems) {
+    private static void addPermissions(Map<String, Boolean> permissions, PolicyTermType termType, List<RangerPolicyItem> policyItems, Map<String, Set<String>> impliedGrants) {
         for (RangerPolicyItem policyItem : policyItems) {
-            List<String> accessTypes = getAllowedAccessTypes(policyItem);
+            Set<String> accessTypes = new TreeSet<>();
 
-            if (accessTypes.isEmpty() && policyItem.getDelegateAdmin()) {
-                accessTypes = Collections.singletonList("");
+            for (String accessType : getAllowedAccessTypes(policyItem)) {
+                Set<String> implied = impliedGrants.get(accessType);
+
+                if (implied != null) {
+                    accessTypes.addAll(implied);
+                } else {
+                    accessTypes.add(accessType);
+                }
             }
 
-            String suffix = "|delegateAdmin=" + policyItem.getDelegateAdmin() + "|conditions=" + policyItem.getConditions();
+            if (accessTypes.isEmpty() && policyItem.getDelegateAdmin()) {
+                accessTypes = Collections.singleton("");
+            }
+
+            String suffix = "|conditions=" + policyItem.getConditions();
 
             for (PrincipalType principalType : PrincipalType.values()) {
                 for (String principal : principalType.getPrincipals(policyItem)) {
                     for (String accessType : accessTypes) {
-                        permissions.add(termType + "|" + principalType + "|" + principal + "|" + accessType + suffix);
+                        permissions.merge(termType + "|" + principalType + "|" + principal + "|" + accessType + suffix, policyItem.getDelegateAdmin(), Boolean::logicalOr);
                     }
                 }
             }

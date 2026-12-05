@@ -24,6 +24,7 @@ import org.apache.ranger.plugin.model.RangerPolicy;
 import org.apache.ranger.plugin.model.RangerPolicy.RangerConstraintPolicyItem;
 import org.apache.ranger.plugin.model.RangerPolicy.RangerPolicyItem;
 import org.apache.ranger.plugin.model.RangerPolicy.RangerPolicyItemAccess;
+import org.apache.ranger.plugin.model.RangerPolicy.RangerPolicyItemCondition;
 import org.apache.ranger.plugin.model.RangerPolicy.RangerPolicyResource;
 import org.apache.ranger.plugin.model.RangerServiceDef;
 import org.apache.ranger.plugin.model.RangerServiceDef.RangerAccessTypeDef;
@@ -885,6 +886,214 @@ public class TestRangerPolicyAdminImpl {
         item.addGroup(group);
         item.addAccess(new RangerPolicyItemAccess(accessType));
         return item;
+    }
+
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_grantOptionChangeRequiresOnlyTheChangedAccessTypes() throws Exception {
+        // bob holds select and update, both with grant option. Revoking only the grant option on select changes only
+        // 'select': a delegated-admin holding select (but not update) may do it, one holding only update may not.
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAccessTypes("select", "update"));
+
+        when(serviceDBStore.getPolicy(26L)).thenReturn(policyWithGrantOptionItems(26L, "bob", true, true));
+
+        RangerPolicy updated = policyWithGrantOptionItems(26L, "bob", false, true);
+
+        stubDelegatedAdminAccesses("select");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+
+        stubDelegatedAdminAccesses("update");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+    }
+
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_unchangedGrantOptionsStillRequireAllAccessTypes() throws Exception {
+        // an update that changes neither access types nor grant options keeps requiring authority over every access type
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAccessTypes("select", "update"));
+
+        when(serviceDBStore.getPolicy(27L)).thenReturn(policyWithGrantOptionItems(27L, "bob", true, true));
+
+        RangerPolicy unchanged = policyWithGrantOptionItems(27L, "bob", true, true);
+
+        stubDelegatedAdminAccesses("select");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(unchanged, "alice", Collections.emptySet(), null, null));
+
+        stubDelegatedAdminAccesses("select", "update");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(unchanged, "alice", Collections.emptySet(), null, null));
+    }
+
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_grantOptionChangeWithUnrelatedConditionChangeRequiresAllAccessTypes() throws Exception {
+        // revoking the grant option on select while also dropping the condition of bob's delegated update item is not
+        // only a change of select: widening update must still need authority over update
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAccessTypes("select", "update"));
+
+        RangerPolicy old = policyOf(28L, grantOptionItem("bob", "select", true, null), grantOptionItem("bob", "update", true, "ip"));
+
+        when(serviceDBStore.getPolicy(28L)).thenReturn(old);
+
+        RangerPolicy updated = policyOf(28L, grantOptionItem("bob", "select", false, null), grantOptionItem("bob", "update", true, null));
+
+        stubDelegatedAdminAccesses("select");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+
+        stubDelegatedAdminAccesses("select", "update");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+    }
+
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_lastGrantOptionRevokedRequiresOnlyThatAccessType() throws Exception {
+        // bob holds select with grant option and update without; revoking the grant option on select leaves bob with
+        // no grant option at all, which is still a change of select only
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAccessTypes("select", "update"));
+
+        when(serviceDBStore.getPolicy(29L)).thenReturn(policyOf(29L, grantOptionItem("bob", "select", true, null), grantOptionItem("bob", "update", false, null)));
+
+        RangerPolicy updated = policyOf(29L, grantOptionItem("bob", "select", false, null), grantOptionItem("bob", "update", false, null));
+
+        stubDelegatedAdminAccesses("update");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+
+        stubDelegatedAdminAccesses("select");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+    }
+
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_firstGrantOptionGrantedRequiresOnlyThatAccessType() throws Exception {
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAccessTypes("select", "update"));
+
+        when(serviceDBStore.getPolicy(30L)).thenReturn(policyOf(30L, grantOptionItem("bob", "select", false, null), grantOptionItem("bob", "update", false, null)));
+
+        RangerPolicy updated = policyOf(30L, grantOptionItem("bob", "select", true, null), grantOptionItem("bob", "update", false, null));
+
+        stubDelegatedAdminAccesses("update");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+
+        stubDelegatedAdminAccesses("select");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+    }
+
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_hiveAllIsCompositeWhenRevokingAnImpliedAccessType() throws Exception {
+        // revoking select from a holder of all rewrites all as its remaining access types; that is a change of select
+        // only and must not need authority over all itself
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAll("hive"));
+
+        when(serviceDBStore.getPolicy(31L)).thenReturn(policyOf(31L, grantOptionItem("bob", "all", false, null)));
+
+        RangerPolicy updated = policyOf(31L, grantOptionItem("bob", "update", false, null), grantOptionItem("bob", "alter", false, null));
+
+        stubDelegatedAdminAccesses("update");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+
+        stubDelegatedAdminAccesses("select");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+    }
+
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_hiveRevokingGrantOptionOfImpliedAccessTypeFromAllHolder() throws Exception {
+        // all with grant option -> every implied access type but select keeps the grant option, select stays granted
+        // without it: a change of select only
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAll("hive"));
+
+        when(serviceDBStore.getPolicy(32L)).thenReturn(policyOf(32L, grantOptionItem("bob", "all", true, null)));
+
+        RangerPolicy updated = policyOf(32L, grantOptionItem("bob", "update", true, null), grantOptionItem("bob", "alter", true, null), grantOptionItem("bob", "select", false, null));
+
+        stubDelegatedAdminAccesses("update");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+
+        stubDelegatedAdminAccesses("select");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+    }
+
+    @Test
+    public void testIsDelegatedAdminAccessAllowedForModify_allIsNotCompositeForOtherServices() throws Exception {
+        // control: outside Hive an access type that implies others is an access type of its own, so removing it
+        // still needs authority over it
+        RangerPolicyAdminImpl admin = createAdminWithDefaultStubs();
+        when(policyEngine.getServiceDef()).thenReturn(serviceDefWithAll("other"));
+
+        when(serviceDBStore.getPolicy(33L)).thenReturn(policyOf(33L, grantOptionItem("bob", "all", false, null)));
+
+        RangerPolicy updated = policyOf(33L, grantOptionItem("bob", "update", false, null), grantOptionItem("bob", "alter", false, null));
+
+        stubDelegatedAdminAccesses("select", "update", "alter");
+        assertFalse(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+
+        // (a delegated-admin of all is allowed every access type all implies)
+        stubDelegatedAdminAccesses("all", "select");
+        assertTrue(admin.isDelegatedAdminAccessAllowedForModify(updated, "alice", Collections.emptySet(), null, null));
+    }
+
+    private RangerServiceDef serviceDefWithAll(String name) {
+        RangerServiceDef sd = new RangerServiceDef();
+        sd.setName(name);
+        sd.setResources(new ArrayList<>());
+
+        List<RangerAccessTypeDef> defs = new ArrayList<>();
+        for (String accessType : Arrays.asList("select", "update", "alter")) {
+            RangerAccessTypeDef at = new RangerAccessTypeDef();
+            at.setName(accessType);
+            defs.add(at);
+        }
+
+        RangerAccessTypeDef all = new RangerAccessTypeDef();
+        all.setName("all");
+        all.setImpliedGrants(Arrays.asList("select", "update", "alter"));
+        defs.add(all);
+
+        sd.setAccessTypes(defs);
+
+        return sd;
+    }
+
+    private RangerPolicy policyOf(long id, RangerPolicyItem... items) {
+        RangerPolicy p = new RangerPolicy();
+        p.setId(id);
+        p.setResources(Collections.singletonMap("db", new RangerPolicyResource("hr")));
+        p.setPolicyItems(new ArrayList<>(Arrays.asList(items)));
+
+        return p;
+    }
+
+    private RangerPolicyItem grantOptionItem(String user, String accessType, boolean grantOption, String conditionType) {
+        RangerPolicyItem item = new RangerPolicyItem();
+        item.addUser(user);
+        item.addAccess(new RangerPolicyItemAccess(accessType));
+        item.setDelegateAdmin(grantOption);
+
+        if (conditionType != null) {
+            item.setConditions(new ArrayList<>(Collections.singletonList(new RangerPolicyItemCondition(conditionType, Collections.singletonList("10.0.0.1")))));
+        }
+
+        return item;
+    }
+
+    private RangerPolicy policyWithGrantOptionItems(long id, String user, boolean selectGrantOption, boolean updateGrantOption) {
+        RangerPolicy p = new RangerPolicy();
+        p.setId(id);
+        p.setResources(Collections.singletonMap("db", new RangerPolicyResource("hr")));
+
+        RangerPolicyItem selectItem = new RangerPolicyItem();
+        selectItem.addUser(user);
+        selectItem.addAccess(new RangerPolicyItemAccess("select"));
+        selectItem.setDelegateAdmin(selectGrantOption);
+
+        RangerPolicyItem updateItem = new RangerPolicyItem();
+        updateItem.addUser(user);
+        updateItem.addAccess(new RangerPolicyItemAccess("update"));
+        updateItem.setDelegateAdmin(updateGrantOption);
+
+        p.setPolicyItems(new ArrayList<>(Arrays.asList(selectItem, updateItem)));
+
+        return p;
     }
 
     private RangerServiceDef serviceDefWithAccessTypes(String... accessTypes) {
