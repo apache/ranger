@@ -83,22 +83,22 @@ public class ServiceRESTUtil {
         Set<String> accessTypes   = grantRequest.getAccessTypes();
         boolean     delegateAdmin = Boolean.TRUE.equals(grantRequest.getDelegateAdmin());
 
-        if (containsRangerCondition(policy)) {
-            // splitting principals out of conditional items could drop or widen conditions; append the grant as a separate item instead
-            RangerPolicy appliedPolicy = new RangerPolicy();
+        for (PrincipalType principalType : PrincipalType.values()) {
+            for (String principal : principalType.getPrincipals(grantRequest)) {
+                if (isInConditionalItem(policy, principalType, principal)) {
+                    // splitting the principal out of its conditional items could drop or widen their conditions; append the grant as a separate item instead
+                    RangerPolicy appliedPolicy = new RangerPolicy();
 
-            appliedPolicy.addPolicyItem(createPolicyItem(grantRequest.getUsers(), grantRequest.getGroups(), grantRequest.getRoles(), accessTypes, delegateAdmin));
+                    appliedPolicy.addPolicyItem(createPolicyItem(principalType, principal, accessTypes, delegateAdmin));
 
-            combinePolicy(policy, appliedPolicy);
-        } else {
-            for (PrincipalType principalType : PrincipalType.values()) {
-                for (String principal : principalType.getPrincipals(grantRequest)) {
+                    combinePolicy(policy, appliedPolicy);
+                } else {
                     grantToPrincipal(policy, principalType, principal, accessTypes, delegateAdmin, impliedGrants);
                 }
             }
-
-            compactPolicy(policy);
         }
+
+        compactPolicy(policy);
 
         boolean policyUpdated = !permissionsBefore.equals(getPermissionSet(policy, impliedGrants));
 
@@ -280,6 +280,21 @@ public class ServiceRESTUtil {
         LOG.debug("<== ServiceRESTUtil.mergeExactMatchPolicyForResource()");
     }
 
+    /**
+     * True if the principal is in an item, of any term, that has conditions.
+     */
+    private static boolean isInConditionalItem(RangerPolicy policy, PrincipalType principalType, String principal) {
+        for (PolicyTermType termType : PolicyTermType.values()) {
+            for (RangerPolicyItem policyItem : getPolicyItems(policy, termType)) {
+                if (CollectionUtils.isNotEmpty(policyItem.getConditions()) && principalType.getPrincipals(policyItem).contains(principal)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     static boolean containsRangerCondition(RangerPolicy policy) {
         boolean ret = false;
 
@@ -401,7 +416,9 @@ public class ServiceRESTUtil {
                 TreeSet<String> accesses = new TreeSet<>();
 
                 for (RangerPolicyItemAccess access : policyItem.getAccesses()) {
-                    accesses.add(access.getType());
+                    // an access that is not allowed is not the same as one that is: items are merged only if they agree on it,
+                    // or the principals of one would take on the isAllowed of the other
+                    accesses.add(Boolean.FALSE.equals(access.getIsAllowed()) ? access.getType() + "|notAllowed" : access.getType());
                 }
 
                 if (policyItem.getDelegateAdmin()) {

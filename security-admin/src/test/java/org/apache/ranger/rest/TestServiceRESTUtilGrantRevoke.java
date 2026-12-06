@@ -233,6 +233,60 @@ public class TestServiceRESTUtilGrantRevoke {
     }
 
     @Test
+    public void testCompactionDoesNotMergeItemsThatDifferInIsAllowed() {
+        // u's select is not allowed, v's is: a grant to w compacts the policy but must not give v u's isAllowed, or the reverse
+        RangerPolicyItem notAllowed = item(users("u"), accesses(), false);
+
+        notAllowed.addAccess(new RangerPolicyItemAccess("select", Boolean.FALSE));
+
+        RangerPolicy policy = policy(notAllowed, item(users("v"), accesses("select"), false));
+
+        ServiceRESTUtil.processGrantRequest(policy, grant(users("w"), accesses("update"), false));
+
+        assertEquals(Boolean.FALSE, isAllowed(policy, "u", "select"));
+        assertEquals(Boolean.TRUE, isAllowed(policy, "v", "select"));
+    }
+
+    @Test
+    public void testCompactionStillMergesItemsThatAgreeOnIsAllowed() {
+        RangerPolicy policy = policy(item(users("u"), accesses("select"), false), item(users("v"), accesses("select"), false));
+
+        ServiceRESTUtil.processGrantRequest(policy, grant(users("w"), accesses("update"), false));
+
+        assertEquals(entries("user:u [select] da=false", "user:v [select] da=false", "user:w [update] da=false"), allowEntries(policy));
+        assertEquals(2, policy.getPolicyItems().size());
+    }
+
+    @Test
+    public void testGrantOfImpliedAccessToHolderOfAllIsNoOpEvenIfAnotherPrincipalHasConditionalItem() {
+        // v's condition does not take u out of the Hive handling of all
+        RangerPolicy policy = policy(conditionalItem(users("v"), accesses("select"), false), item(users("u"), accesses("all"), false));
+
+        assertFalse(ServiceRESTUtil.processGrantRequest(policy, grant(users("u"), accesses("select"), false), hiveServiceDef()));
+        assertEquals(entries("user:u [all] da=false", "user:v [select] da=false cond=1"), allowEntries(policy));
+    }
+
+    @Test
+    public void testGrantAllClearsAllowExceptionEvenIfAnotherPrincipalHasConditionalItem() {
+        RangerPolicy policy = policy(conditionalItem(users("v"), accesses("select"), false), item(users("u"), accesses("update"), false));
+
+        policy.addAllowException(item(users("u"), accesses("select"), false));
+
+        assertTrue(ServiceRESTUtil.processGrantRequest(policy, grant(users("u"), accesses("all"), false), hiveServiceDef()));
+        assertTrue(policy.getAllowExceptions().isEmpty());
+        assertEquals(entries("user:u [all] da=false", "user:v [select] da=false cond=1"), allowEntries(policy));
+    }
+
+    @Test
+    public void testGrantToPrincipalInConditionalItemAppendsSeparateItemAndKeepsCondition() {
+        // v's select is held under a condition: an unconditional grant is a new, wider permission and must not drop the condition
+        RangerPolicy policy = policy(conditionalItem(users("v"), accesses("select"), false), item(users("u"), accesses("all"), false));
+
+        assertTrue(ServiceRESTUtil.processGrantRequest(policy, grant(users("u", "v"), accesses("select"), false), hiveServiceDef()));
+        assertEquals(entries("user:u [all] da=false", "user:v [select] da=false", "user:v [select] da=false cond=1"), allowEntries(policy));
+    }
+
+    @Test
     public void testRevokeRemovesAccessFromDenyException() {
         RangerPolicy policy = policy(item(users("u"), accesses("select", "drop"), false));
 
@@ -717,6 +771,23 @@ public class TestServiceRESTUtilGrantRevoke {
 
     private static GrantRevokeRequest revoke(List<String> users, List<String> accessTypes, boolean grantOption) {
         return grant(users, accessTypes, grantOption);
+    }
+
+    /**
+     * isAllowed of the access type in the first allow item that has the user; null if there is none.
+     */
+    private static Boolean isAllowed(RangerPolicy policy, String user, String accessType) {
+        for (RangerPolicyItem item : policy.getPolicyItems()) {
+            if (item.getUsers().contains(user)) {
+                for (RangerPolicyItemAccess access : item.getAccesses()) {
+                    if (accessType.equals(access.getType())) {
+                        return access.getIsAllowed();
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     private static List<String> allowEntries(RangerPolicy policy) {
