@@ -92,11 +92,38 @@
       "description":       "Serializer/Deserializer"
     }
   ],
-  "accessTypes": [
-    { "itemId": 1, "name": "create", "label": "Create", "category": "CREATE" },
-    { "itemId": 2, "name": "read",   "label": "Read",   "category": "READ" },
-    { "itemId": 3, "name": "update", "label": "Update", "category": "UPDATE" },
-    { "itemId": 4, "name": "delete", "label": "Delete", "category": "DELETE" }
+  "accessTypes":
+  [
+    {
+      "itemId": 1,
+      "name": "create",
+      "label": "Create",
+      "category": "CREATE",
+      "impliedGrants": [ "read" ]
+    },
+
+    {
+      "itemId": 2,
+      "name": "read",
+      "label": "Read",
+      "category": "READ"
+    },
+
+    {
+      "itemId": 3,
+      "name": "update",
+      "label": "Update",
+      "category": "UPDATE",
+      "impliedGrants": [ "read" ]
+    },
+
+    {
+      "itemId": 4,
+      "name": "delete",
+      "label": "Delete",
+      "category": "DELETE",
+      "impliedGrants": [ "read" ]
+    }
   ],
   "configs": [
     { "itemId": 1, "name": "schema.registry.url",            "type": "string", "mandatory": true,  "label": "Schema Registry URL",          "defaultValue": "" },
