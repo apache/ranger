@@ -14,7 +14,14 @@
     "GetObjectTagging": ["read"],
     "ListMultipartUploadParts": ["read"],
     "PutObject": ["read"],
-    "PutObjectTagging": ["read"]
+    "PutObjectTagging": ["read"],
+    "GetBucketObjectLockConfiguration": ["read"],
+    "PutBucketObjectLockConfiguration": ["read"],
+    "GetObjectRetention": ["read"],
+    "PutObjectRetention": ["read"],
+    "GetObjectLegalHold": ["read"],
+    "PutObjectLegalHold": ["read"],
+    "BypassGovernanceRetention": ["read"]
   },
   "bucket": {
     "ListBucket": ["read", "list"],
@@ -32,7 +39,12 @@
     "PutObject": ["read"],
     "PutObjectTagging": ["read"],
     "GetBucketObjectLockConfiguration": ["read"],
-    "PutBucketObjectLockConfiguration": ["write"]
+    "PutBucketObjectLockConfiguration": ["write"],
+    "GetObjectRetention": ["read"],
+    "PutObjectRetention": ["read"],
+    "GetObjectLegalHold": ["read"],
+    "PutObjectLegalHold": ["read"],
+    "BypassGovernanceRetention": ["read"]
   },
   "key": {
     "GetObject": ["read"],
