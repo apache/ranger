@@ -42,6 +42,7 @@ import org.apache.ranger.plugin.policyevaluator.RangerPolicyEvaluator.RangerPoli
 import org.apache.ranger.plugin.policyresourcematcher.RangerPolicyResourceMatcher;
 import org.apache.ranger.plugin.resourcematcher.RangerAbstractResourceMatcher;
 import org.apache.ranger.plugin.service.RangerDefaultRequestProcessor;
+import org.apache.ranger.plugin.store.EmbeddedServiceDefsUtil;
 import org.apache.ranger.plugin.store.ServiceStore;
 import org.apache.ranger.plugin.util.GrantRevokeRequest;
 import org.apache.ranger.plugin.util.RangerAccessRequestUtil;
@@ -859,7 +860,25 @@ public class RangerPolicyAdminImpl implements RangerPolicyAdmin {
     }
 
     private Set<String> getAllModifiedAccessTypes(RangerPolicy oldPolicy, RangerPolicy policy, RangerServiceDef serviceDef) {
+        Set<String> ret = getModifiedAccessTypes(oldPolicy, policy, serviceDef);
 
+        // a change of the grant option of an access-type modifies that access-type only
+        ret.addAll(getDelegatedAccessTypesDiff(oldPolicy, policy, serviceDef));
+
+        if (ret.isEmpty()) {
+            // Empty access-type delta (delete, or updates that do not add/remove grants) must be authorized against
+            // every access-type in the stored policy, not a generic _admin token.
+            ret.addAll(getAllAccessTypes(oldPolicy, serviceDef));
+        }
+
+        return ret;
+    }
+
+    /**
+     * Access-types granted or removed, per principal, item-type (allow, deny, ...), item-conditions and item-info.
+     * Does not include a change of the grant option (delegateAdmin) alone.
+     */
+    private Set<String> getModifiedAccessTypes(RangerPolicy oldPolicy, RangerPolicy policy, RangerServiceDef serviceDef) {
         Set<String> ret = new HashSet<>();
 
         Map<List<Object>, Set<String>> oldUserAccesses  = new HashMap<>();
@@ -877,16 +896,66 @@ public class RangerPolicyAdminImpl implements RangerPolicyAdmin {
         ret.addAll(getAccessTypesDiff(newGroupAccesses, oldGroupAccesses));
         ret.addAll(getAccessTypesDiff(newRoleAccesses, oldRoleAccesses));
 
-        if (ret.isEmpty()) {
-            // Empty access-type delta (delete, or updates that do not add/remove grants) must be authorized against
-            // every access-type in the stored policy, not a generic _admin token.
-            ret.addAll(getAllAccessTypes(oldPolicy, serviceDef));
+        return ret;
+    }
+
+    /**
+     * Access types for which a principal's grant option (delegateAdmin) was added or removed. Such a change modifies
+     * only these access types, so authorizing it must not require authority over the policy's other access types.
+     */
+    private Set<String> getDelegatedAccessTypesDiff(RangerPolicy oldPolicy, RangerPolicy policy, RangerServiceDef serviceDef) {
+        return getModifiedAccessTypes(getDelegatedItemsView(oldPolicy), getDelegatedItemsView(policy), serviceDef);
+    }
+
+    /**
+     * Returns a view of the policy that has only its access-policy items that have delegateAdmin set.
+     */
+    private static RangerPolicy getDelegatedItemsView(RangerPolicy policy) {
+        RangerPolicy ret = new RangerPolicy();
+
+        ret.setPolicyType(policy.getPolicyType());
+        ret.setPolicyItems(getDelegatedItems(policy.getPolicyItems()));
+        ret.setDenyPolicyItems(getDelegatedItems(policy.getDenyPolicyItems()));
+        ret.setAllowExceptions(getDelegatedItems(policy.getAllowExceptions()));
+        ret.setDenyExceptions(getDelegatedItems(policy.getDenyExceptions()));
+
+        return ret;
+    }
+
+    private static List<RangerPolicy.RangerPolicyItem> getDelegatedItems(List<RangerPolicy.RangerPolicyItem> policyItems) {
+        List<RangerPolicy.RangerPolicyItem> ret = new ArrayList<>();
+
+        if (policyItems != null) {
+            for (RangerPolicy.RangerPolicyItem item : policyItems) {
+                if (Boolean.TRUE.equals(item.getDelegateAdmin())) {
+                    ret.add(item);
+                }
+            }
         }
+
+        return ret;
+    }
+
+    /**
+     * Access types that authorizing a change must cover. Hive's all is a composite of the access types it implies,
+     * so a change of all is a change of those access types and does not require authority over all itself.
+     */
+    private static Map<String, Collection<String>> getAuthorizationAccessTypes(RangerServiceDef serviceDef) {
+        Map<String, Collection<String>> ret = ServiceDefUtil.getExpandedImpliedGrants(serviceDef);
+
+        if (serviceDef != null && StringUtils.equalsIgnoreCase(serviceDef.getName(), EmbeddedServiceDefsUtil.EMBEDDED_SERVICEDEF_HIVE_NAME)) {
+            for (Map.Entry<String, Collection<String>> entry : ret.entrySet()) {
+                if (entry.getValue().size() > 1) {
+                    entry.getValue().remove(entry.getKey());
+                }
+            }
+        }
+
         return ret;
     }
 
     private void collectAccessTypes(RangerPolicy policy, RangerServiceDef serviceDef, Map<List<Object>, Set<String>> userAccesses, Map<List<Object>, Set<String>> groupAccesses, Map<List<Object>, Set<String>> roleAccesses) {
-        Map<String, Collection<String>> expandedAccesses = ServiceDefUtil.getExpandedImpliedGrants(serviceDef);
+        Map<String, Collection<String>> expandedAccesses = getAuthorizationAccessTypes(serviceDef);
 
         if (MapUtils.isNotEmpty(expandedAccesses)) {
 
@@ -1024,16 +1093,103 @@ public class RangerPolicyAdminImpl implements RangerPolicyAdmin {
         return ret;
     }
 
+    /**
+     * A policy-scope change is authorized against the whole policy rather than the access-types it modifies.
+     * A principal gaining its first or losing its last grant option is not one when that is a change of the
+     * access-types of its allow items. It is one when it cannot be attributed to access-types: a delegated-admin
+     * item that has no access-types, or a grant option outside the allow items.
+     */
     private boolean isPolicyScopeChanged(RangerPolicy oldPolicy, RangerPolicy policy) {
+        return isPolicyScopeFieldsChanged(oldPolicy, policy)
+                || !getDelegateOnlyItemKeys(oldPolicy).equals(getDelegateOnlyItemKeys(policy))
+                || (isDelegateAdminPrincipalsChanged(oldPolicy, policy) && !isGrantOptionChangeAttributedToAccessTypes(oldPolicy, policy));
+    }
+
+    private boolean isGrantOptionChangeAttributedToAccessTypes(RangerPolicy oldPolicy, RangerPolicy policy) {
+        return isAccessPolicy(oldPolicy) && isAccessPolicy(policy) && getNonAllowDelegateAdminPrincipals(oldPolicy).equals(getNonAllowDelegateAdminPrincipals(policy));
+    }
+
+    private static boolean isAccessPolicy(RangerPolicy policy) {
+        return policy.getPolicyType() == null || policy.getPolicyType() == RangerPolicy.POLICY_TYPE_ACCESS;
+    }
+
+    private static Set<List<Object>> getDelegateOnlyItemKeys(RangerPolicy policy) {
+        Set<List<Object>> ret = new HashSet<>();
+
+        addDelegateOnlyItemKeys(ret, "allow", policy.getPolicyItems());
+        addDelegateOnlyItemKeys(ret, ITEM_TYPE_DENY, policy.getDenyPolicyItems());
+        addDelegateOnlyItemKeys(ret, ITEM_TYPE_ALLOW_EXCEPTION, policy.getAllowExceptions());
+        addDelegateOnlyItemKeys(ret, ITEM_TYPE_DENY_EXCEPTION, policy.getDenyExceptions());
+        addDelegateOnlyItemKeys(ret, "dataMask", policy.getDataMaskPolicyItems());
+        addDelegateOnlyItemKeys(ret, "rowFilter", policy.getRowFilterPolicyItems());
+
+        return ret;
+    }
+
+    private static void addDelegateOnlyItemKeys(Set<List<Object>> keys, String itemType, List<? extends RangerPolicy.RangerPolicyItem> policyItems) {
+        if (policyItems != null) {
+            for (RangerPolicy.RangerPolicyItem item : policyItems) {
+                if (Boolean.TRUE.equals(item.getDelegateAdmin()) && !hasAllowedAccess(item)) {
+                    List<Object> conditionsKey = getItemConditionsKey(item);
+                    List<Object> itemInfoKey   = getItemInfoKey(item);
+
+                    for (String user : nullToEmpty(item.getUsers())) {
+                        keys.add(getItemKey("user:" + user, itemType, conditionsKey, itemInfoKey));
+                    }
+
+                    for (String group : nullToEmpty(item.getGroups())) {
+                        keys.add(getItemKey("group:" + group, itemType, conditionsKey, itemInfoKey));
+                    }
+
+                    for (String role : nullToEmpty(item.getRoles())) {
+                        keys.add(getItemKey("role:" + role, itemType, conditionsKey, itemInfoKey));
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean hasAllowedAccess(RangerPolicy.RangerPolicyItem item) {
+        if (item.getAccesses() != null) {
+            for (RangerPolicy.RangerPolicyItemAccess access : item.getAccesses()) {
+                if (!Boolean.FALSE.equals(access.getIsAllowed())) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static Set<String> getNonAllowDelegateAdminPrincipals(RangerPolicy policy) {
+        Set<String> ret = new HashSet<>();
+
+        collectDelegateAdminPrincipals(policy.getDenyPolicyItems(), ret);
+        collectDelegateAdminPrincipals(policy.getAllowExceptions(), ret);
+        collectDelegateAdminPrincipals(policy.getDenyExceptions(), ret);
+        collectDelegateAdminPrincipals(policy.getDataMaskPolicyItems(), ret);
+        collectDelegateAdminPrincipals(policy.getRowFilterPolicyItems(), ret);
+
+        return ret;
+    }
+
+    private boolean isPolicyScopeFieldsChanged(RangerPolicy oldPolicy, RangerPolicy policy) {
         boolean ret = !Objects.equals(oldPolicy.getIsEnabled() == null || oldPolicy.getIsEnabled(), policy.getIsEnabled() == null || policy.getIsEnabled())
                 || !Objects.equals(oldPolicy.getPolicyPriority() == null ? RangerPolicy.POLICY_PRIORITY_NORMAL : oldPolicy.getPolicyPriority(), policy.getPolicyPriority() == null ? RangerPolicy.POLICY_PRIORITY_NORMAL : policy.getPolicyPriority())
                 || !Objects.equals(Boolean.TRUE.equals(oldPolicy.getIsDenyAllElse()), Boolean.TRUE.equals(policy.getIsDenyAllElse()))
                 || !Objects.equals(oldPolicy.getIsAuditEnabled() == null || oldPolicy.getIsAuditEnabled(), policy.getIsAuditEnabled() == null || policy.getIsAuditEnabled())
                 || !Objects.equals(nullToEmpty(oldPolicy.getConditions()), nullToEmpty(policy.getConditions()))
-                || !Objects.equals(toStrings(oldPolicy.getValiditySchedules()), toStrings(policy.getValiditySchedules()))
-                || !Objects.equals(getDelegateAdminPrincipals(oldPolicy), getDelegateAdminPrincipals(policy));
+                || !Objects.equals(toStrings(oldPolicy.getValiditySchedules()), toStrings(policy.getValiditySchedules()));
         if (ret) {
-            LOG.debug("isPolicyScopeChanged(policy-id:[{}]): isEnabled/policyPriority/isDenyAllElse/isAuditEnabled/conditions/validitySchedules/delegateAdmin changed", policy.getId());
+            LOG.debug("isPolicyScopeChanged(policy-id:[{}]): isEnabled/policyPriority/isDenyAllElse/isAuditEnabled/conditions/validitySchedules changed", policy.getId());
+        }
+        return ret;
+    }
+
+    private boolean isDelegateAdminPrincipalsChanged(RangerPolicy oldPolicy, RangerPolicy policy) {
+        boolean ret = !Objects.equals(getDelegateAdminPrincipals(oldPolicy), getDelegateAdminPrincipals(policy));
+        if (ret) {
+            LOG.debug("isPolicyScopeChanged(policy-id:[{}]): delegateAdmin principals changed", policy.getId());
         }
         return ret;
     }

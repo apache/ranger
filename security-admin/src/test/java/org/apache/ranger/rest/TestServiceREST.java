@@ -42,6 +42,7 @@ import org.apache.ranger.biz.TagDBStore;
 import org.apache.ranger.biz.UserMgr;
 import org.apache.ranger.biz.XUserMgr;
 import org.apache.ranger.common.ContextUtil;
+import org.apache.ranger.common.GUIDUtil;
 import org.apache.ranger.common.MessageEnums;
 import org.apache.ranger.common.RESTErrorUtil;
 import org.apache.ranger.common.RangerConstants;
@@ -129,6 +130,9 @@ public class TestServiceREST {
 
 	@Mock(answer = Answers.RETURNS_DEEP_STUBS)
 	RangerDaoManager daoManager;
+
+	@Mock
+	GUIDUtil guidUtil;
 
 	@Mock
 	ServiceDBStore svcStore;
