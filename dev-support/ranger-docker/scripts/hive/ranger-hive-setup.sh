@@ -128,3 +128,13 @@ su -c "${HIVE_HOME}/bin/schematool -dbType ${RANGER_DB_TYPE} -initSchema" hive
 
 cd ${RANGER_HOME}/ranger-hive-plugin
 ./enable-hive-plugin.sh
+
+# Hive 3.1.3 and the Ranger Hive authorizer call commons-collections 3
+# CollectionUtils. Hadoop 3.4 and Hive ship only commons-collections4, and
+# enable-hive-plugin.sh does not link install/lib onto the Hive classpath.
+for jar in ${RANGER_HOME}/ranger-hive-plugin/install/lib/commons-collections-3*.jar; do
+  if [ -f "${jar}" ]; then
+    cp "${jar}" ${HIVE_HOME}/lib/
+    chown hive:hadoop ${HIVE_HOME}/lib/$(basename "${jar}")
+  fi
+done
