@@ -38,6 +38,7 @@ A Docker-based test execution framework that validates Apache Ranger service int
 | **kafka** | Kafka Ranger plugin enforcement via console producer (requires `ranger-kafka`) |
 | **pdp** | Live PDP REST authorization using dynamically refreshed service-account users |
 | **audit_ingestor** | Live Audit Ingestor REST authorization using dynamically refreshed service-account users |                                                                    |
+| **audit_opensearch** | OpenSearch audit store tests (requires `AUDIT_INDEX_STORE=opensearch`) |
 
 ### Directory Structure
 
@@ -45,6 +46,7 @@ A Docker-based test execution framework that validates Apache Ranger service int
 functional-tests/
 ├── <component> test modules     # i.e hive,hdfs,kms etc
 ├── REST API modules             # xuserrest,servicerest,api,tagrest etc
+├── audit_opensearch/            # OpenSearch audit store tests
 ├── common                       # test module for common functionality like session limit, locale etc
 |
 ├── pytest.ini                   # Registers custom pytest markers

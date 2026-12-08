@@ -54,6 +54,7 @@ public class OpenSearchIndexBootStrapper extends Thread {
     private static final String CONFIG_SHARDS     = CONFIG_PREFIX + ".no.shards";
     private static final String CONFIG_REPLICAS   = CONFIG_PREFIX + ".no.replica";
     private static final String CONFIG_MAX_RETRY  = CONFIG_PREFIX + ".max.retry";
+    private static final String CONFIG_MAX_RESULT_WINDOW = CONFIG_PREFIX + ".max.result.window";
     private static final String SCHEMA_FILE_NAME  = "ranger_opensearch_schema.json";
     private static final String KEY_LOWER_CASE_NORMALIZER = "key_lower_case";
 
@@ -67,6 +68,7 @@ public class OpenSearchIndexBootStrapper extends Thread {
     private int     noOfShards;
     private int     noOfReplicas;
     private int     maxRetry;
+    private int     maxResultWindow;
     private long    timeInterval;
 
     @Override
@@ -100,6 +102,9 @@ public class OpenSearchIndexBootStrapper extends Thread {
                 LOG.info("Connection to OpenSearch established successfully");
 
                 if (indexExists()) {
+                    // Existing indexes keep the OpenSearch default of 10,000 until this is applied.
+                    updateMaxResultWindow();
+
                     LOG.info("Index '" + index + "' already exists. Bootstrap complete.");
 
                     return;
@@ -119,16 +124,17 @@ public class OpenSearchIndexBootStrapper extends Thread {
     }
 
     private void readConfig() {
-        urls         = EmbeddedServerUtil.getConfig(CONFIG_URLS, "");
-        protocol     = EmbeddedServerUtil.getConfig(CONFIG_PROTOCOL, "http");
-        user         = EmbeddedServerUtil.getConfig(CONFIG_USER, "");
-        password     = EmbeddedServerUtil.getConfig(CONFIG_PASSWORD, "");
-        port         = Integer.parseInt(EmbeddedServerUtil.getConfig(CONFIG_PORT, "9200"));
-        index        = EmbeddedServerUtil.getConfig(CONFIG_INDEX, "ranger_audits");
-        noOfShards   = Integer.parseInt(EmbeddedServerUtil.getConfig(CONFIG_SHARDS, "1"));
-        noOfReplicas = Integer.parseInt(EmbeddedServerUtil.getConfig(CONFIG_REPLICAS, "1"));
-        maxRetry     = Integer.parseInt(EmbeddedServerUtil.getConfig(CONFIG_MAX_RETRY, "30"));
-        timeInterval = Long.parseLong(EmbeddedServerUtil.getConfig(CONFIG_INTERVAL, "60000"));
+        urls            = EmbeddedServerUtil.getConfig(CONFIG_URLS, "");
+        protocol        = EmbeddedServerUtil.getConfig(CONFIG_PROTOCOL, "http");
+        user            = EmbeddedServerUtil.getConfig(CONFIG_USER, "");
+        password        = EmbeddedServerUtil.getConfig(CONFIG_PASSWORD, "");
+        port            = Integer.parseInt(EmbeddedServerUtil.getConfig(CONFIG_PORT, "9200"));
+        index           = EmbeddedServerUtil.getConfig(CONFIG_INDEX, "ranger_audits");
+        noOfShards      = Integer.parseInt(EmbeddedServerUtil.getConfig(CONFIG_SHARDS, "1"));
+        noOfReplicas    = Integer.parseInt(EmbeddedServerUtil.getConfig(CONFIG_REPLICAS, "1"));
+        maxRetry        = Integer.parseInt(EmbeddedServerUtil.getConfig(CONFIG_MAX_RETRY, "30"));
+        maxResultWindow = Integer.parseInt(EmbeddedServerUtil.getConfig(CONFIG_MAX_RESULT_WINDOW, "1000000"));
+        timeInterval    = Long.parseLong(EmbeddedServerUtil.getConfig(CONFIG_INTERVAL, "60000"));
     }
 
     private void connect() {
@@ -176,12 +182,28 @@ public class OpenSearchIndexBootStrapper extends Thread {
         LOG.info("Create index response: " + result);
     }
 
+    private void updateMaxResultWindow() {
+        try {
+            Request request = new Request("PUT", "/" + index + "/_settings");
+
+            request.setEntity(new NStringEntity("{\"index\":{\"max_result_window\":" + maxResultWindow + "}}", ContentType.APPLICATION_JSON));
+
+            client.performRequest(request);
+
+            LOG.info("Set index.max_result_window=" + maxResultWindow + " on index " + index);
+        } catch (Exception e) {
+            // not fatal: the index is usable, only pages beyond the current window will fail
+            LOG.warning("Unable to set index.max_result_window on index " + index + ". Reason:" + e);
+        }
+    }
+
     private String buildCreateIndexBody(String mappingsJson) {
         // Same role as Solr key_lower_case: one token, lowercased.
         String normalizer = "\"" + KEY_LOWER_CASE_NORMALIZER + "\":{\"type\":\"custom\",\"filter\":[\"lowercase\"]}";
 
         return "{\"settings\":{\"number_of_shards\":" + noOfShards
                 + ",\"number_of_replicas\":" + noOfReplicas
+                + ",\"max_result_window\":" + maxResultWindow
                 + ",\"analysis\":{\"normalizer\":{" + normalizer + "}}"
                 + "},\"mappings\":" + mappingsJson + "}";
     }

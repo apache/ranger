@@ -38,6 +38,7 @@ import org.apache.ranger.plugin.util.SearchFilter;
 import org.apache.ranger.view.VXAccessAudit;
 import org.apache.ranger.view.VXAccessAuditList;
 import org.apache.ranger.view.VXLong;
+import org.elasticsearch.client.ResponseException;
 import org.elasticsearch.client.RestClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -83,6 +84,18 @@ public class OpenSearchAccessAuditsService extends AccessAuditsService implement
 
         try {
             result = openSearchUtil.searchResources(searchCriteria, searchFields, sortFields, client, openSearchMgr.getIndex());
+        } catch (ResponseException e) {
+            if (isResultWindowExceeded(e)) {
+                long requestedUpTo = (long) searchCriteria.getStartIndex() + searchCriteria.getMaxRows();
+
+                LOG.warn("OpenSearch rejected the query, requested records up to {} exceed index.max_result_window: {}", requestedUpTo, e.getMessage());
+
+                throw restErrorUtil.createRESTException("Unable to load audit records up to position " + requestedUpTo + ": it exceeds the OpenSearch index.max_result_window limit. Narrow the search filters, or ask the administrator to increase index.max_result_window on the audit index.");
+            }
+
+            LOG.warn("OpenSearch query failed: {}", e.getMessage());
+
+            throw restErrorUtil.createRESTException("Error querying OpenSearch", MessageEnums.ERROR_SYSTEM);
         } catch (IOException e) {
             LOG.warn("OpenSearch query failed: {}", e.getMessage());
 
@@ -117,6 +130,10 @@ public class OpenSearchAccessAuditsService extends AccessAuditsService implement
             xAccessAuditList.add(vXAccessAudit);
         }
 
+        if (!"eq".equals(result.getTotalRelation())) {
+            LOG.warn("OpenSearch returned an approximate total count (relation={}, value={}), the audit total shown may be capped. Check that ranger.audit.opensearch.track.total.hits is true.", result.getTotalRelation(), result.getTotalHits());
+        }
+
         VXAccessAuditList returnList = new VXAccessAuditList();
 
         returnList.setPageSize(searchCriteria.getMaxRows());
@@ -126,6 +143,10 @@ public class OpenSearchAccessAuditsService extends AccessAuditsService implement
         returnList.setVXAccessAudits(xAccessAuditList);
 
         return returnList;
+    }
+
+    private boolean isResultWindowExceeded(ResponseException e) {
+        return e.getMessage() != null && e.getMessage().contains("max_result_window");
     }
 
     public void setRestErrorUtil(RESTErrorUtil restErrorUtil) {

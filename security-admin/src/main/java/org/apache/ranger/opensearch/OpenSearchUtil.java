@@ -58,6 +58,7 @@ public class OpenSearchUtil {
     private static final ObjectMapper MAPPER               = new ObjectMapper();
     private static final String       LUCENE_SPECIAL_CHARS = "+-=&|><!(){}[]^\"~*?:\\/";
     private static final String       DATE_FORMAT_STR      = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+    private static final String       TRACK_TOTAL_HITS_PROPERTY = "ranger.audit.opensearch.track.total.hits";
 
     private static final ThreadLocal<DateFormat> DATE_FORMAT = ThreadLocal.withInitial(() -> {
         SimpleDateFormat dateFormat = new SimpleDateFormat(DATE_FORMAT_STR);
@@ -95,6 +96,7 @@ public class OpenSearchUtil {
         String                    json      = EntityUtils.toString(response.getEntity());
         JsonNode                  root      = MAPPER.readTree(json);
         long                      totalHits = root.at("/hits/total/value").asLong(0);
+        String                    relation  = root.at("/hits/total/relation").asText("eq");
         JsonNode                  hitsArray = root.at("/hits/hits");
         List<Map<String, Object>> sources   = new ArrayList<>();
 
@@ -111,7 +113,7 @@ public class OpenSearchUtil {
             }
         }
 
-        return new OpenSearchSearchResult(totalHits, sources);
+        return new OpenSearchSearchResult(totalHits, sources, relation);
     }
 
     public List<Map<String, Object>> fetchByIds(RestClient client, String index, List<String> ids) throws IOException {
@@ -204,6 +206,11 @@ public class OpenSearchUtil {
         query.put("query", Map.of("bool", bool));
         query.put("from", searchCriteria.getStartIndex());
         query.put("size", searchCriteria.getMaxRows());
+
+        // without this OpenSearch caps the reported total at 10,000
+        if (PropertiesUtil.getBooleanProperty(TRACK_TOTAL_HITS_PROPERTY, true)) {
+            query.put("track_total_hits", true);
+        }
 
         String[] sortResolved = resolveSortField(searchCriteria, sortFields);
 
@@ -336,14 +343,24 @@ public class OpenSearchUtil {
     public static class OpenSearchSearchResult {
         private final long                      totalHits;
         private final List<Map<String, Object>> sources;
+        private final String                    totalRelation;
 
         public OpenSearchSearchResult(long totalHits, List<Map<String, Object>> sources) {
-            this.totalHits = totalHits;
-            this.sources   = sources;
+            this(totalHits, sources, "eq");
+        }
+
+        public OpenSearchSearchResult(long totalHits, List<Map<String, Object>> sources, String totalRelation) {
+            this.totalHits     = totalHits;
+            this.sources       = sources;
+            this.totalRelation = totalRelation;
         }
 
         public long getTotalHits() {
             return totalHits;
+        }
+
+        public String getTotalRelation() {
+            return totalRelation;
         }
 
         public List<Map<String, Object>> getSources() {
