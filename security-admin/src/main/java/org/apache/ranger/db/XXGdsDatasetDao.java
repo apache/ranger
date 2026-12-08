@@ -33,8 +33,10 @@ import javax.persistence.NoResultException;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class XXGdsDatasetDao extends BaseDao<XXGdsDataset> {
@@ -153,6 +155,74 @@ public class XXGdsDatasetDao extends BaseDao<XXGdsDataset> {
             }
         } catch (NoResultException e) {
             LOG.debug("getDatasetIdsAndACLs()", e);
+        }
+
+        return ret;
+    }
+
+    /**
+     * Returns (id, acl, labels, keywords) of every dataset in ascending order of the given sort field, with
+     * the id as tie-breaker. Only the columns needed to filter datasets are read, not the full entities.
+     *
+     * @param sortField one of "createTime", "updateTime", "datasetName"; anything else sorts by id
+     */
+    public List<Object[]> getDatasetRows(String sortField) {
+        List<Object[]> ret       = Collections.emptyList();
+        String         queryName = "XXGdsDataset.getDatasetRowsOrderById";
+
+        if ("datasetName".equals(sortField)) {
+            queryName = "XXGdsDataset.getDatasetRowsOrderByName";
+        } else if ("createTime".equals(sortField)) {
+            queryName = "XXGdsDataset.getDatasetRowsOrderByCreateTime";
+        } else if ("updateTime".equals(sortField)) {
+            queryName = "XXGdsDataset.getDatasetRowsOrderByUpdateTime";
+        }
+
+        try {
+            List<Object[]> rows = getEntityManager().createNamedQuery(queryName, Object[].class).getResultList();
+
+            if (rows != null) {
+                ret = rows;
+            }
+        } catch (NoResultException e) {
+            LOG.debug("getDatasetRows({})", sortField, e);
+        }
+
+        return ret;
+    }
+
+    /**
+     * Returns the ids of the datasets whose lower-cased name matches the given SQL LIKE pattern. The pattern is
+     * used as is, so the caller builds it the way the dataset search does ("%" + lower-cased value + "%").
+     */
+    public Set<Long> findIdsByNameLike(String namePattern) {
+        Set<Long> ret = new HashSet<>();
+
+        try {
+            List<Long> ids = getEntityManager().createNamedQuery("XXGdsDataset.findIdsByNameLike", Long.class)
+                    .setParameter("namePattern", namePattern).getResultList();
+
+            if (ids != null) {
+                ret.addAll(ids);
+            }
+        } catch (NoResultException e) {
+            LOG.debug("findIdsByNameLike({})", namePattern, e);
+        }
+
+        return ret;
+    }
+
+    public List<Object[]> getLabelsAndKeywords() {
+        List<Object[]> ret = Collections.emptyList();
+
+        try {
+            List<Object[]> rows = getEntityManager().createNamedQuery("XXGdsDataset.getLabelsAndKeywords", Object[].class).getResultList();
+
+            if (rows != null) {
+                ret = rows;
+            }
+        } catch (NoResultException e) {
+            LOG.debug("getLabelsAndKeywords()", e);
         }
 
         return ret;

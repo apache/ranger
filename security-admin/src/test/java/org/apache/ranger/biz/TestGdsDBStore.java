@@ -85,6 +85,7 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -98,6 +99,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -1567,7 +1569,8 @@ public class TestGdsDBStore {
         when(dataShareService.searchDataShares(any(SearchFilter.class))).thenReturn(dataShareList);
 
         when(datasetService.read(ID)).thenReturn(dataset);
-        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(datasetList);
+        stubDatasetRows(datasetRow(ID, "{}", null, null));
+        when(datasetService.getDatasets(any())).thenReturn(datasets);
         when(validator.hasPermission(any(RangerGdsObjectACL.class), any(GdsPermission.class))).thenReturn(true);
         when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
         when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.VIEW);
@@ -1580,6 +1583,461 @@ public class TestGdsDBStore {
         PList<DatasetSummary> result = gdsDBStore.getDatasetSummary(filter);
 
         assertNotNull(result);
+    }
+
+    @Test
+    void testGetDatasetSummaryPagesInDatabaseForAdmin() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(20);
+        filter.setMaxRows(10);
+        filter.setSortBy(SearchFilter.CREATE_TIME);
+        filter.setSortType("desc");
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+
+        RangerDataset dataset = createTestDataset();
+        dataset.setId(ID);
+        dataset.setAcl(new RangerGdsObjectACL());
+
+        RangerDatasetList datasetList = createDatasetList(Arrays.asList(dataset));
+        datasetList.setStartIndex(20);
+        datasetList.setPageSize(10);
+        datasetList.setTotalCount(2500);
+        datasetList.setSortBy(SearchFilter.CREATE_TIME);
+        datasetList.setSortType("desc");
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(datasetList);
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+
+        PList<DatasetSummary> result = gdsDBStore.getDatasetSummary(filter);
+
+        assertNotNull(result);
+        assertEquals(1, result.getList().size());
+        assertEquals(20, result.getStartIndex());
+        assertEquals(10, result.getPageSize());
+        assertEquals(2500, result.getTotalCount());
+
+        ArgumentCaptor<SearchFilter> searchFilter = ArgumentCaptor.forClass(SearchFilter.class);
+        verify(datasetService).searchDatasets(searchFilter.capture());
+        assertNull(searchFilter.getValue().getParam(SearchFilter.RETRIEVE_ALL_PAGES));
+        verify(datasetDao, Mockito.never()).getLabelsAndKeywords();
+    }
+
+    @Test
+    void testGetDatasetSummaryPagesInDatabaseWithoutCountAndWithEmptyPage() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(30);
+        filter.setMaxRows(10);
+        filter.setSortBy(SearchFilter.CREATE_TIME);
+        filter.setSortType("desc");
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+
+        RangerDataset dataset = createTestDataset();
+        dataset.setId(ID);
+        dataset.setAcl(new RangerGdsObjectACL());
+
+        RangerDatasetList notCounted = createDatasetList(Arrays.asList(dataset));
+        notCounted.setTotalCount(-1); // getCount=false
+
+        RangerDatasetList emptyPage = new RangerDatasetList(); // count query returned 0, paging details left unset
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(notCounted, emptyPage);
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+
+        PList<DatasetSummary> result = gdsDBStore.getDatasetSummary(filter);
+
+        assertEquals(1, result.getList().size());
+        assertEquals(30, result.getStartIndex());
+        assertEquals(10, result.getPageSize());
+        assertEquals(31, result.getTotalCount());
+
+        result = gdsDBStore.getDatasetSummary(filter);
+
+        assertEquals(0, result.getList().size());
+        assertEquals(30, result.getStartIndex());
+        assertEquals(10, result.getPageSize());
+        assertEquals(0, result.getTotalCount());
+    }
+
+    @Test
+    void testGetDatasetSummaryPagedInDatabaseStillCountsWhenClientAsksForNoCount() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setGetCount(false); // getCount=false in the request
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+
+        RangerDatasetList page = createDatasetList(Arrays.asList(datasetWithId(ID)));
+        page.setTotalCount(120);
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(page);
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+
+        PList<DatasetSummary> result = gdsDBStore.getDatasetSummary(filter);
+
+        // the in-memory paging always reported the true total, so the query must count whatever getCount says
+        ArgumentCaptor<SearchFilter> searchFilter = ArgumentCaptor.forClass(SearchFilter.class);
+        verify(datasetService).searchDatasets(searchFilter.capture());
+        assertTrue(searchFilter.getValue().isGetCount());
+        assertEquals(120, result.getTotalCount());
+    }
+
+    private static final String ACL_WITH_LIST_FOR_USER = "{\"users\":{\"u\":\"LIST\"}}";
+    private static final String ACL_WITHOUT_ACCESS     = "{}";
+
+    private void stubAclMatching() {
+        // a row is visible when its ACL grants something to a user
+        when(validator.hasPermission(Mockito.argThat(acl -> acl != null && acl.getUsers() != null && !acl.getUsers().isEmpty()), any(GdsPermission.class))).thenReturn(true);
+        when(validator.hasPermission(Mockito.argThat(acl -> acl != null && (acl.getUsers() == null || acl.getUsers().isEmpty())), any(GdsPermission.class))).thenReturn(false);
+    }
+
+    private Object[] datasetRow(Long id, String acl, String labels, String keywords) {
+        return new Object[] {id, acl, labels, keywords};
+    }
+
+    // rows come back from the named query already ordered; label/keyword matching is a service concern, stubbed as a match
+    private void stubDatasetRows(Object[]... rows) {
+        when(daoMgr.getXXGdsDataset()).thenReturn(datasetDao);
+        when(datasetDao.getDatasetRows(any())).thenReturn(Arrays.asList(rows));
+        when(datasetService.isLabelOrKeywordMatch(any(SearchFilter.class), any(), any())).thenReturn(true);
+    }
+
+    private RangerDataset datasetWithId(Long id) {
+        RangerDataset ret = createTestDataset();
+
+        ret.setId(id);
+        ret.setAcl(new RangerGdsObjectACL());
+
+        return ret;
+    }
+
+    @Test
+    void testGetDatasetSummaryNonAdminReadsThinRowsAndLoadsOnlyThePage() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(1);
+        filter.setMaxRows(2);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+
+        when(validationDBProvider.isAdminUser()).thenReturn(false);
+        when(validationDBProvider.isAuditUser()).thenReturn(false);
+        stubDatasetRows(
+                datasetRow(1L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(2L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(3L, ACL_WITHOUT_ACCESS, null, null),
+                datasetRow(4L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(5L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(6L, ACL_WITH_LIST_FOR_USER, null, null));
+        when(datasetService.getDatasets(any())).thenReturn(Arrays.asList(datasetWithId(2L), datasetWithId(4L)));
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+        stubAclMatching();
+
+        PList<DatasetSummary> result = gdsDBStore.getDatasetSummary(filter);
+
+        // visible rows are 1,2,4,5,6 (3 is not accessible); the page starting at 1 with 2 entries is 2,4
+        ArgumentCaptor<List<Long>> pageIds = ArgumentCaptor.forClass(List.class);
+        verify(datasetService).getDatasets(pageIds.capture());
+        assertEquals(Arrays.asList(2L, 4L), pageIds.getValue());
+        assertEquals(2, result.getList().size());
+        assertEquals(5, result.getTotalCount());
+        assertEquals(1, result.getStartIndex());
+        assertEquals(2, result.getPageSize());
+        verify(datasetService, Mockito.never()).searchDatasets(any(SearchFilter.class));
+    }
+
+    @Test
+    void testGetEnhancedDatasetSummaryNonAdminCountsOnlyVisibleRows() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+
+        when(validationDBProvider.isAdminUser()).thenReturn(false);
+        when(validationDBProvider.isAuditUser()).thenReturn(false);
+        stubDatasetRows(
+                datasetRow(1L, ACL_WITH_LIST_FOR_USER, "[\"finance\",\"pii\"]", "[\"q4\"]"),
+                datasetRow(2L, ACL_WITHOUT_ACCESS, "[\"secret\"]", "[\"hidden\"]"),
+                datasetRow(3L, ACL_WITH_LIST_FOR_USER, "[\"finance\"]", null));
+        when(datasetService.getDatasets(any())).thenReturn(Arrays.asList(datasetWithId(1L), datasetWithId(3L)));
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+        stubAclMatching();
+
+        DatasetsSummary result = gdsDBStore.getEnhancedDatasetSummary(filter);
+
+        Map<String, Integer> labels   = result.getAdditionalInfo().get(GdsDBStore.LABELS);
+        Map<String, Integer> keywords = result.getAdditionalInfo().get(GdsDBStore.KEYWORDS);
+
+        assertEquals(Integer.valueOf(2), labels.get("finance"));
+        assertEquals(Integer.valueOf(1), labels.get("pii"));
+        assertFalse(labels.containsKey("secret"));
+        assertEquals(Integer.valueOf(1), keywords.get("q4"));
+        assertFalse(keywords.containsKey("hidden"));
+        assertEquals(2, result.getList().size());
+        assertEquals(2, result.getTotalCount());
+        verify(datasetService, Mockito.never()).searchDatasets(any(SearchFilter.class));
+        verify(datasetDao, Mockito.never()).getLabelsAndKeywords();
+    }
+
+    @Test
+    void testGetEnhancedDatasetSummaryAdminWithLabelFilterUsesThinRowsWithoutAclCheck() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+        filter.setMultiValueParam(SearchFilter.DATASET_LABEL, new Object[] {"finance"});
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        stubDatasetRows(
+                datasetRow(1L, ACL_WITHOUT_ACCESS, "[\"finance\"]", null),
+                datasetRow(2L, ACL_WITHOUT_ACCESS, "[\"finance\"]", null));
+        when(datasetService.getDatasets(any())).thenReturn(Arrays.asList(datasetWithId(1L), datasetWithId(2L)));
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+        // unrestricted callers are checked without parsing the ACL
+        when(validator.hasPermission(isNull(), any(GdsPermission.class))).thenReturn(true);
+
+        DatasetsSummary result = gdsDBStore.getEnhancedDatasetSummary(filter);
+
+        assertEquals(Integer.valueOf(2), result.getAdditionalInfo().get(GdsDBStore.LABELS).get("finance"));
+        assertEquals(2, result.getTotalCount());
+        verify(datasetService, Mockito.never()).searchDatasets(any(SearchFilter.class));
+        verify(datasetDao, Mockito.never()).getLabelsAndKeywords();
+    }
+
+    @Test
+    void testGetDatasetSummarySharedWithMeUsesThinRows() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+        filter.setParam(SearchFilter.SHARED_WITH_ME, "true");
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        when(validationDBProvider.getGroupsForUser(USER_NAME)).thenReturn(new HashSet<>());
+        when(validationDBProvider.getRolesForUserAndGroups(eq(USER_NAME), any())).thenReturn(new HashSet<>());
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        stubDatasetRows(
+                datasetRow(1L, ACL_WITHOUT_ACCESS, null, null),
+                datasetRow(2L, ACL_WITHOUT_ACCESS, null, null));
+        when(gdsPolicyAdminCache.isDatasetSharedWith(eq(1L), eq(USER_NAME), any(), any())).thenReturn(true);
+        when(gdsPolicyAdminCache.isDatasetSharedWith(eq(2L), eq(USER_NAME), any(), any())).thenReturn(false);
+        when(datasetService.getDatasets(any())).thenReturn(Arrays.asList(datasetWithId(1L)));
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+
+        PList<DatasetSummary> result = gdsDBStore.getDatasetSummary(filter);
+
+        ArgumentCaptor<List<Long>> pageIds = ArgumentCaptor.forClass(List.class);
+        verify(datasetService).getDatasets(pageIds.capture());
+        assertEquals(Arrays.asList(1L), pageIds.getValue());
+        assertEquals(1, result.getTotalCount());
+    }
+
+    @Test
+    void testGetDatasetSummaryWithValidityFilterKeepsFullRead() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+        filter.setParam(SearchFilter.VALIDITY_EXPIRY_START, "2024-01-01T00:00:00.000Z");
+        filter.setParam(SearchFilter.VALIDITY_EXPIRY_END, "2024-12-31T23:59:59.999Z");
+        filter.setParam(SearchFilter.VALIDITY_TIME_ZONE, "UTC");
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(createDatasetList(new ArrayList<>()));
+        // as in the other validity tests, the full read ends in the validity filter rejecting the request
+        when(restErrorUtil.createRESTException(anyString())).thenReturn(new WebApplicationException());
+
+        assertThrows(WebApplicationException.class, () -> gdsDBStore.getDatasetSummary(filter));
+
+        verify(datasetService).searchDatasets(any(SearchFilter.class));
+        verify(daoMgr, Mockito.never()).getXXGdsDataset();
+    }
+
+    @Test
+    void testGetDatasetSummaryAdminWithSqlSearchParamPagesInDatabase() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+        filter.setParam(SearchFilter.DATASET_NAME_PARTIAL, "fin");
+        filter.setParam(SearchFilter.DATA_SHARE_ID, "5");
+
+        RangerDatasetList page = createDatasetList(Arrays.asList(datasetWithId(ID)));
+        page.setTotalCount(40);
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(page);
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+
+        PList<DatasetSummary> result = gdsDBStore.getDatasetSummary(filter);
+
+        // the SQL search applies the filters and the paging; nothing is read in full
+        assertEquals(1, result.getList().size());
+        assertEquals(40, result.getTotalCount());
+
+        ArgumentCaptor<SearchFilter> searchFilter = ArgumentCaptor.forClass(SearchFilter.class);
+        verify(datasetService).searchDatasets(searchFilter.capture());
+        assertNull(searchFilter.getValue().getParam(SearchFilter.RETRIEVE_ALL_PAGES));
+        assertEquals("fin", searchFilter.getValue().getParam(SearchFilter.DATASET_NAME_PARTIAL));
+        verify(daoMgr, Mockito.never()).getXXGdsDataset();
+    }
+
+    @Test
+    void testGetEnhancedDatasetSummaryAdminWithExactNameKeepsFullRead() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+        filter.setParam(SearchFilter.DATASET_NAME, "ds1"); // not paged: the label counts must cover the filtered set
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(createDatasetList(new ArrayList<>()));
+
+        gdsDBStore.getEnhancedDatasetSummary(filter);
+
+        ArgumentCaptor<SearchFilter> searchFilter = ArgumentCaptor.forClass(SearchFilter.class);
+        verify(datasetService).searchDatasets(searchFilter.capture());
+        assertEquals("true", searchFilter.getValue().getParam(SearchFilter.RETRIEVE_ALL_PAGES));
+        verify(daoMgr, Mockito.never()).getXXGdsDataset();
+    }
+
+    @Test
+    void testGetDatasetSummaryNonAdminWithExactNameKeepsFullRead() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+        filter.setParam(SearchFilter.DATASET_NAME, "ds1");
+
+        when(validationDBProvider.isAdminUser()).thenReturn(false);
+        when(validationDBProvider.isAuditUser()).thenReturn(false);
+        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(createDatasetList(new ArrayList<>()));
+
+        gdsDBStore.getDatasetSummary(filter);
+
+        verify(datasetService).searchDatasets(any(SearchFilter.class));
+        verify(daoMgr, Mockito.never()).getXXGdsDataset();
+    }
+
+    @Test
+    void testGetDatasetSummaryNonAdminWithNamePartialMatchesNamesInDatabase() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+        filter.setParam(SearchFilter.DATASET_NAME_PARTIAL, " FiN_ ");
+
+        when(validationDBProvider.isAdminUser()).thenReturn(false);
+        when(validationDBProvider.isAuditUser()).thenReturn(false);
+        stubDatasetRows(
+                datasetRow(1L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(2L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(3L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(4L, ACL_WITHOUT_ACCESS, null, null));
+        // the database decides which names match; dataset 4 matches too but is not accessible
+        when(datasetDao.findIdsByNameLike(anyString())).thenReturn(new HashSet<>(Arrays.asList(1L, 3L, 4L)));
+        when(datasetService.getDatasets(any())).thenReturn(Arrays.asList(datasetWithId(1L), datasetWithId(3L)));
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+        stubAclMatching();
+
+        PList<DatasetSummary> result = gdsDBStore.getDatasetSummary(filter);
+
+        // same pattern the dataset search builds: "%" + trimmed, lower-cased value + "%"; wildcards are left to the database
+        verify(datasetDao).findIdsByNameLike("%fin_%");
+
+        ArgumentCaptor<List<Long>> pageIds = ArgumentCaptor.forClass(List.class);
+        verify(datasetService).getDatasets(pageIds.capture());
+        assertEquals(Arrays.asList(1L, 3L), pageIds.getValue());
+        assertEquals(2, result.getTotalCount());
+        verify(datasetService, Mockito.never()).searchDatasets(any(SearchFilter.class));
+    }
+
+    @Test
+    void testGetEnhancedDatasetSummaryAdminWithNamePartialCountsOnlyMatchingNames() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+        filter.setParam(SearchFilter.DATASET_NAME_PARTIAL, "fin");
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        stubDatasetRows(
+                datasetRow(1L, ACL_WITHOUT_ACCESS, "[\"finance\"]", null),
+                datasetRow(2L, ACL_WITHOUT_ACCESS, "[\"hr\"]", null));
+        when(datasetDao.findIdsByNameLike(anyString())).thenReturn(new HashSet<>(Arrays.asList(1L)));
+        when(datasetService.getDatasets(any())).thenReturn(Arrays.asList(datasetWithId(1L)));
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+        when(validator.hasPermission(isNull(), any(GdsPermission.class))).thenReturn(true);
+
+        DatasetsSummary result = gdsDBStore.getEnhancedDatasetSummary(filter);
+
+        // not paged in SQL (the label counts would ignore the name filter), but not read in full either
+        Map<String, Integer> labels = result.getAdditionalInfo().get(GdsDBStore.LABELS);
+
+        assertEquals(Integer.valueOf(1), labels.get("finance"));
+        assertFalse(labels.containsKey("hr"));
+        assertEquals(1, result.getTotalCount());
+        verify(datasetService, Mockito.never()).searchDatasets(any(SearchFilter.class));
+        verify(datasetDao, Mockito.never()).getLabelsAndKeywords();
+    }
+
+    @Test
+    void testGetDatasetSummaryWithLabelsAndKeywordsTogetherKeepsFullRead() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(10);
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+        filter.setMultiValueParam(SearchFilter.DATASET_LABEL, new Object[] {"finance"});
+        filter.setMultiValueParam(SearchFilter.DATASET_KEYWORD, new Object[] {"q4"}); // SQL requires both, the in-memory match accepts either
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(createDatasetList(new ArrayList<>()));
+
+        gdsDBStore.getDatasetSummary(filter);
+
+        verify(datasetService).searchDatasets(any(SearchFilter.class));
+        verify(daoMgr, Mockito.never()).getXXGdsDataset();
+    }
+
+    @Test
+    void testGetDatasetSummaryNonAdminSortsDescendingByReversingTheNamedQueryOrder() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(0);
+        filter.setMaxRows(2);
+        filter.setSortBy(SearchFilter.DATASET_NAME);
+        filter.setSortType("desc");
+        filter.setParam(SearchFilter.GDS_PERMISSION, GdsPermission.LIST.name());
+
+        when(validationDBProvider.isAdminUser()).thenReturn(false);
+        when(validationDBProvider.isAuditUser()).thenReturn(false);
+        stubDatasetRows(
+                datasetRow(1L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(2L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(3L, ACL_WITH_LIST_FOR_USER, null, null),
+                datasetRow(4L, ACL_WITHOUT_ACCESS, null, null));
+        when(datasetService.getDatasets(any())).thenReturn(Arrays.asList(datasetWithId(3L), datasetWithId(2L)));
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.LIST);
+        stubAclMatching();
+
+        gdsDBStore.getDatasetSummary(filter);
+
+        // the named query returns rows in ascending order (1,2,3,4); descending is that list reversed (4,3,2,1),
+        // and 4 is not accessible, so the first page of two is 3,2
+        verify(datasetDao).getDatasetRows(SearchFilter.DATASET_NAME);
+
+        ArgumentCaptor<List<Long>> pageIds = ArgumentCaptor.forClass(List.class);
+        verify(datasetService).getDatasets(pageIds.capture());
+        assertEquals(Arrays.asList(3L, 2L), pageIds.getValue());
     }
 
     @Test
@@ -1600,7 +2058,8 @@ public class TestGdsDBStore {
         when(dataShareService.searchDataShares(any(SearchFilter.class))).thenReturn(dataShareList);
 
         when(datasetService.read(ID)).thenReturn(dataset);
-        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(datasetList);
+        stubDatasetRows(datasetRow(ID, "{}", null, null));
+        when(datasetService.getDatasets(any())).thenReturn(datasets);
         when(validator.hasPermission(any(RangerGdsObjectACL.class), any(GdsPermission.class))).thenReturn(true);
         when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
         when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.VIEW);
@@ -1614,6 +2073,55 @@ public class TestGdsDBStore {
 
         assertNotNull(result);
         assertNotNull(result.getList());
+    }
+
+    @Test
+    void testGetEnhancedDatasetSummaryPagesInDatabaseForAdmin() throws Exception {
+        SearchFilter filter = new SearchFilter();
+        filter.setStartIndex(20);
+        filter.setMaxRows(10);
+        filter.setSortBy(SearchFilter.CREATE_TIME);
+        filter.setSortType("desc");
+        filter.setParam(SearchFilter.DATASET_LABEL_MATCH_TYPE, "full");
+        filter.setParam(SearchFilter.DATASET_KEYWORD_MATCH_TYPE, "full");
+
+        RangerDataset dataset = createTestDataset();
+        dataset.setId(ID);
+        dataset.setAcl(new RangerGdsObjectACL());
+        dataset.setLabels(Arrays.asList("page-only"));
+
+        RangerDatasetList datasetList = createDatasetList(Arrays.asList(dataset));
+        datasetList.setStartIndex(20);
+        datasetList.setPageSize(10);
+        datasetList.setTotalCount(2500);
+        datasetList.setSortBy(SearchFilter.CREATE_TIME);
+        datasetList.setSortType("desc");
+
+        when(validationDBProvider.isAdminUser()).thenReturn(true);
+        when(datasetService.searchDatasets(any(SearchFilter.class))).thenReturn(datasetList);
+        when(daoMgr.getXXGdsDataset()).thenReturn(datasetDao);
+        when(datasetDao.getLabelsAndKeywords()).thenReturn(Arrays.asList(
+                new Object[] {"[\"finance\"]", "[\"pii\"]"},
+                new Object[] {"[\"finance\"]", null}));
+        when(dataShareService.searchDataShares(any(SearchFilter.class))).thenReturn(new RangerDataShareList());
+        when(bizUtil.getCurrentUserLoginId()).thenReturn(USER_NAME);
+        when(validator.getGdsPermissionForUser(any(RangerGdsObjectACL.class), eq(USER_NAME))).thenReturn(GdsPermission.VIEW);
+        when(datasetInProjectService.getDatasetsInProjectCount(anyLong())).thenReturn(1L);
+
+        DatasetsSummary result = gdsDBStore.getEnhancedDatasetSummary(filter);
+
+        assertNotNull(result);
+        assertEquals(1, result.getList().size());
+        assertEquals(20, result.getStartIndex());
+        assertEquals(10, result.getPageSize());
+        assertEquals(2500, result.getTotalCount());
+        assertEquals(Integer.valueOf(2), result.getAdditionalInfo().get(GdsDBStore.LABELS).get("finance"));
+        assertEquals(Integer.valueOf(1), result.getAdditionalInfo().get(GdsDBStore.KEYWORDS).get("pii"));
+        assertFalse(result.getAdditionalInfo().get(GdsDBStore.LABELS).containsKey("page-only"));
+
+        ArgumentCaptor<SearchFilter> searchFilter = ArgumentCaptor.forClass(SearchFilter.class);
+        verify(datasetService).searchDatasets(searchFilter.capture());
+        assertNull(searchFilter.getValue().getParam(SearchFilter.RETRIEVE_ALL_PAGES));
     }
 
     @Test
