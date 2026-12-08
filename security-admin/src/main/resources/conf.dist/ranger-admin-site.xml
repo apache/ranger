@@ -218,7 +218,7 @@
 	<property>
 		<name>ranger.ldap.ad.base.dn</name>
 		<value>dc=example,dc=com</value>
-		<description>AD base dn or search base</description>
+		<description>AD base dn or search base; required for upn-bind mode</description>
 	</property>
 	<property>
 		<name>ranger.ldap.ad.bind.dn</name>
@@ -229,6 +229,16 @@
 		<name>ranger.ldap.ad.bind.password</name>
 		<value></value>
 		<description>AD bind password</description>
+	</property>
+	<property>
+		<name>ranger.ldap.ad.bind.mode</name>
+		<value></value>
+		<description>AD bind mode: legacy, search-bind or upn-bind (empty = legacy)</description>
+	</property>
+	<property>
+		<name>ranger.ldap.ad.upn.searchfilter</name>
+		<value>(&amp;(objectClass=user)(userPrincipalName={0}))</value>
+		<description>Search filter for upn-bind mode; {0} = user@domain</description>
 	</property>
 
 	<property>
