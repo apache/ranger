@@ -17,142 +17,152 @@
 
 package org.apache.hadoop.crypto.key;
 
-import java.security.Key;
-import java.security.KeyStore;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Properties;
-
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
-import javax.crypto.spec.PBEParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
-
+import com.google.common.annotations.VisibleForTesting;
+import com.sun.org.apache.xml.internal.security.utils.Base64;
 import org.apache.commons.collections.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.hadoop.crypto.key.common.KeyEncryptor;
+import org.apache.hadoop.crypto.key.common.KeySpecStrategy;
+import org.apache.hadoop.crypto.key.common.RangerCipherSuite;
+import org.apache.hadoop.crypto.key.common.RangerCryptoKDFSuite;
+import org.apache.hadoop.crypto.key.common.RangerKMSCryptoConfigApi;
+import org.apache.hadoop.crypto.key.common.RangerKMSCryptoException;
+import org.apache.hadoop.crypto.key.common.RangerKMSCryptoManager;
+import org.apache.hadoop.crypto.key.common.RangerKMSKeyCryptoAPI;
+import org.apache.hadoop.crypto.key.common.SaltGenerationStrategy;
+import org.apache.hadoop.crypto.key.common.SupportedCipherSuite;
+import org.apache.hadoop.crypto.key.common.SupportedPBECryptoKDFSuite;
 import org.apache.hadoop.thirdparty.com.google.common.base.Joiner;
 import org.apache.hadoop.thirdparty.com.google.common.base.Splitter;
 import org.apache.hadoop.thirdparty.com.google.common.collect.Lists;
+import org.apache.ranger.entity.XXRangerMasterKey;
 import org.apache.ranger.kms.dao.DaoManager;
 import org.apache.ranger.kms.dao.RangerMasterKeyDao;
-import org.apache.ranger.plugin.util.XMLUtils;
-import org.apache.ranger.entity.XXRangerMasterKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.sun.org.apache.xml.internal.security.utils.Base64;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import static org.apache.hadoop.crypto.key.RangerKMSCryptoConfigManager.KMSCryptoConfigParams;
+import static org.apache.hadoop.crypto.key.common.RangerKMSKeyCryptoAPI.KMSCryptoParams.KMSCryptoParamsBuilder;
 
 public class RangerMasterKey implements RangerKMSMKI {
+    private static final Logger logger = LoggerFactory.getLogger(RangerMasterKey.class);
 
-    private static final Logger     logger                    = LoggerFactory.getLogger(RangerMasterKey.class);
-    private static final String     DEFAULT_MK_CIPHER         = "AES";
-    private static final int        DEFAULT_MK_KeySize        = 256;
-    private static final int        DEFAULT_SALT_SIZE         = 8;
-    private static final String     DEFAULT_SALT              = "abcdefghijklmnopqrstuvwxyz01234567890";
-    private static final String     DEFAULT_CRYPT_ALGO        = "PBEWithMD5AndTripleDES";
-    private static final int        DEFAULT_ITERATION_COUNT   = 1000;
-    private static final Properties serverConfigProperties    = new Properties();
+    public static final int         PADDING_STRING_ELEM_COUNT           = 7;
+    private static final int        PADDING_STRING_ELEM_COUNT_WITH_IV  = 9;
+    private  static final String    MK_META_INFO_SEPARATOR     = ",";
+    private  static final RangerCryptoKDFSuite LEGACY_DEFAULT_CRYPTO_ALGO = SupportedPBECryptoKDFSuite.PBEWITHMD5ANDTRIPLEDES;
+    private  static final String               LEGACY_DEFAULT_MD_ALGO     = "MD5";
 
-    public static final String DBKS_SITE_XML                  = "dbks-site.xml";
+    // Right now, it is fixed as there is only one MK (or it's versions)
+    // Once MK rotation is supported, MK_AAD should use the corresponding MK version, Like MasterKey@1
+    // MK_AAD should be unique.
+    public  static final byte[]   MK_AAD_FOR_GCM_MODE    = "ApacheRangerMasterKey".getBytes(StandardCharsets.UTF_8);
 
-    private static String password = null;
-    private static String DEFAULT_MD_ALGO;
-
-    public static String MK_CIPHER;
-    public static Integer MK_KeySize = 0;
-    public static Integer SALT_SIZE = 0;
-    public static String SALT;
-    public static String PBE_ALGO;
-    public static String MD_ALGO;
-    public static Integer ITERATION_COUNT = 0;
-    public static String paddingString;
+    public RangerCipherSuite        mkCipher;
+    public Integer                  mkKeySize = 0;
+    public   Integer                saltSize  = 0;
+    public   int                    saltSizeFromDB;
+    public   String                 salt;
+    public   String                 iv;
+    public   RangerCryptoKDFSuite   pbeKDFAlgo;
+    public   String                 mdAlgo;
+    public   Integer                iterationCount = 0;
+    public   String                 paddingString;
+    private  String                 password;
 
     private final RangerMasterKeyDao masterKeyDao;
 
-    public RangerMasterKey(DaoManager daoManager) {
+    private final RangerKMSCryptoConfigApi cryptoConfigApi;
+
+    private final RangerKMSKeyCryptoAPI kmsKeyCryptoAPI;
+
+    public RangerMasterKey(DaoManager daoManager, RangerKMSCryptoConfigApi kmsCryptoConfigApi) {
         this.masterKeyDao = daoManager != null ? daoManager.getRangerMasterKeyDao() : null;
-        init();
+        this.cryptoConfigApi = kmsCryptoConfigApi;
+        this.kmsKeyCryptoAPI = new RangerKMSCryptoManager(kmsCryptoConfigApi);
+        paddingString = prepareMKMetaInfoInitials(this.cryptoConfigApi.getCryptoParams());
     }
 
-    protected static String getConfig(String key, String defaultValue) {
-        String value = serverConfigProperties.getProperty(key);
-        if (value == null || value.trim().isEmpty()) {
-            //value not found in properties file, let's try to get from system property
-            value = System.getProperty(key);
-        }
-        if (value == null || value.trim().isEmpty()) {
-            value = defaultValue;
-        }
-        return value;
+    public String prepareMKMetaInfoInitials(RangerKMSKeyCryptoAPI.KMSCryptoParams cryptoParams) {
+        return Joiner.on(MK_META_INFO_SEPARATOR).skipNulls()
+                .join(cryptoParams.getCipher(), cryptoParams.getKeySize(), cryptoParams.getSaltSize(),
+                        cryptoParams.getKDFAlgo().toString(), cryptoParams.getMdAlgo(), cryptoParams.getIterationCount(),
+                        cryptoParams.getSalt());
     }
 
-    protected static int getIntConfig(String key, int defaultValue) {
-        int ret = defaultValue;
-        String retStr = serverConfigProperties.getProperty(key);
-        try {
-            if (retStr != null) {
-                ret = Integer.parseInt(retStr);
+    private String buildMKMetaInfo(byte[] iv, byte[] encryptedKeyBytes) {
+        return new StringBuilder(paddingString).append(MK_META_INFO_SEPARATOR)
+                .append(null != iv ? Base64.encode(iv) : "")
+                .append(MK_META_INFO_SEPARATOR)
+                .append(Base64.encode(encryptedKeyBytes))
+                .toString();
+    }
+
+    public void getPasswordParam(String paddedEncryptedPwd) {
+        String[] encryptedPwd = null;
+
+        if (paddedEncryptedPwd != null && paddedEncryptedPwd.contains(",")) {
+            encryptedPwd = Lists.newArrayList(Splitter.on(",").split(paddedEncryptedPwd)).toArray(new String[0]);
+        }
+
+        if (encryptedPwd != null && encryptedPwd.length >= PADDING_STRING_ELEM_COUNT) {
+            int index = 0;
+
+            mkCipher            = SupportedCipherSuite.convert(encryptedPwd[index]);
+            mkKeySize           = Integer.parseInt(encryptedPwd[++index]);
+            saltSizeFromDB  = Integer.parseInt(encryptedPwd[++index]);
+            pbeKDFAlgo          = SupportedPBECryptoKDFSuite.convert(encryptedPwd[++index]);
+            saltSize            = RangerKMSCryptoConfigApi.calculateCompliantSaltSize(saltSizeFromDB, pbeKDFAlgo);
+            mdAlgo              = encryptedPwd[++index];
+            iterationCount      = Integer.parseInt(encryptedPwd[++index]);
+            salt                = encryptedPwd[++index];
+            if (encryptedPwd.length >= PADDING_STRING_ELEM_COUNT_WITH_IV) {
+                String tempIv   = encryptedPwd[++index];
+                iv              = StringUtils.isEmpty(tempIv) ? null : tempIv;
             }
-        } catch (Exception err) {
-            logger.warn("Key can not be parsed to int due to NumberFormatException");
-        }
-        return ret;
-    }
-
-    /**
-     * To get Master Key
-     *
-     * @param password password to be used for decryption
-     * @return Decrypted Master Key
-     * @throws Throwable
-     */
-    @Override
-    public String getMasterKey(String password) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.getMasterKey()");
-        }
-        logger.info("Getting Master Key");
-        List result = getEncryptedMK();
-        String encryptedPassString = null;
-        byte[] masterKeyByte = null;
-        if (CollectionUtils.isNotEmpty(result) && result.size() == 2) {
-            masterKeyByte = (byte[]) result.get(0);
-            encryptedPassString = (String) result.get(1);
-        } else if (CollectionUtils.isNotEmpty(result)) {
-            masterKeyByte = (byte[]) result.get(0);
-        }
-        if (masterKeyByte != null && masterKeyByte.length > 0) {
-            if (logger.isDebugEnabled()) {
-                logger.debug("<== RangerMasterKey.getMasterKey()");
-            }
-            return decryptMasterKey(masterKeyByte, password, encryptedPassString);
+            password       = encryptedPwd[++index];
         } else {
-            throw new Exception("No Master Key Found");
+            mkCipher  = SupportedCipherSuite.convert("AES");
+            mkKeySize = KMSCryptoConfigParams.RANGER_KMS_MK_PWD_SIZE.getIntDefaultValue();
+            saltSize   = KMSCryptoConfigParams.RANGER_KMS_MK_PWD_SALT_SIZE.getIntDefaultValue();
+            pbeKDFAlgo = LEGACY_DEFAULT_CRYPTO_ALGO;
+            mdAlgo     = LEGACY_DEFAULT_MD_ALGO;
+            password  = paddedEncryptedPwd;
+            salt      = password;
+            iv        = null;
+
+            if (password != null) {
+                iterationCount = password.toCharArray().length + 1;
+            }
         }
     }
 
     public SecretKey getMasterSecretKey(String password) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.getMasterSecretKey()");
-        }
+        logger.debug("==> RangerMasterKey.getMasterSecretKey()");
         logger.info("Getting Master Key");
-        List result = getEncryptedMK();
+
+        List   result              = getEncryptedMK();
         String encryptedPassString = null;
-        byte[] masterKeyByte = null;
+        byte[] masterKeyByte       = null;
+
         if (CollectionUtils.isNotEmpty(result) && result.size() == 2) {
-            masterKeyByte = (byte[]) result.get(0);
+            masterKeyByte       = (byte[]) result.get(0);
             encryptedPassString = (String) result.get(1);
         } else if (CollectionUtils.isNotEmpty(result)) {
             masterKeyByte = (byte[]) result.get(0);
         }
+
         if (masterKeyByte != null && masterKeyByte.length > 0) {
-            if (logger.isDebugEnabled()) {
-                logger.debug("<== RangerMasterKey.getMasterSecretKey()");
-            }
+            logger.debug("<== RangerMasterKey.getMasterSecretKey()");
+
             return decryptMasterKeySK(masterKeyByte, password, encryptedPassString);
         } else {
             throw new Exception("No Master Key Found");
@@ -165,25 +175,64 @@ public class RangerMasterKey implements RangerKMSMKI {
      * @return true if the master key was successfully created false if master
      * key generation was unsuccessful or the master key already exists
      */
+    @Override
+    public boolean generateMasterKey(String password) throws Throwable {
+        logger.debug("==> RangerMasterKey.generateMasterKey()");
+        logger.info("Generating Master Key...");
 
-    public void init() {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.init()");
+        if (!checkMKExistence(this.masterKeyDao)) {
+            logger.info("Master Key doesn't exist in DB, Generating the Master Key");
+
+            KeyEncryptor.EncryptKeyResponse<byte[]> response = this.kmsKeyCryptoAPI.generateAndEncryptKey(password, Optional.of(MK_AAD_FOR_GCM_MODE));
+
+            String mkToDB = buildMKMetaInfo(response.getIv(), response.getEncryptedContent());
+
+            String savedKey           = saveEncryptedMK(mkToDB);
+
+            if (savedKey != null && !savedKey.trim().equals("")) {
+                logger.debug("Master Key Created with id = {}", savedKey);
+                logger.debug("<== RangerMasterKey.generateMasterKey()");
+
+                return true;
+            }
+        } else {
+            logger.debug("Ranger Master Key already exists in the DB, returning.");
         }
 
-        XMLUtils.loadConfig(DBKS_SITE_XML, serverConfigProperties);
-        DEFAULT_MD_ALGO = getConfig("ranger.keystore.file.type", KeyStore.getDefaultType()).equalsIgnoreCase("bcfks") ? "SHA-512" : "MD5";
-        MK_CIPHER = getConfig("ranger.kms.service.masterkey.password.cipher", DEFAULT_MK_CIPHER);
-        MK_KeySize = getIntConfig("ranger.kms.service.masterkey.password.size", DEFAULT_MK_KeySize);
-        SALT_SIZE = getIntConfig("ranger.kms.service.masterkey.password.salt.size", DEFAULT_SALT_SIZE);
-        SALT = getConfig("ranger.kms.service.masterkey.password.salt", DEFAULT_SALT);
-        PBE_ALGO = getConfig("ranger.kms.service.masterkey.password.encryption.algorithm", DEFAULT_CRYPT_ALGO);
-        MD_ALGO = getConfig("ranger.kms.service.masterkey.password.md.algorithm", DEFAULT_MD_ALGO);
-        ITERATION_COUNT = getIntConfig("ranger.kms.service.masterkey.password.iteration.count", DEFAULT_ITERATION_COUNT);
-        paddingString = Joiner.on(",").skipNulls().join(MK_CIPHER, MK_KeySize, SALT_SIZE, PBE_ALGO, MD_ALGO, ITERATION_COUNT, SALT);
+        logger.debug("<== RangerMasterKey.generateMasterKey()");
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.init()");
+        return false;
+    }
+
+    /**
+     * To get Master Key
+     *
+     * @param password password to be used for decryption
+     * @return Decrypted Master Key
+     * @throws Throwable
+     */
+    @Override
+    public String getMasterKey(String password) throws Throwable {
+        logger.debug("==> RangerMasterKey.getMasterKey()");
+        logger.info("Getting Master Key");
+
+        List   result              = getEncryptedMK();
+        String encryptedPassString = null;
+        byte[] masterKeyByte       = null;
+
+        if (CollectionUtils.isNotEmpty(result) && result.size() == 2) {
+            masterKeyByte       = (byte[]) result.get(0);
+            encryptedPassString = (String) result.get(1);
+        } else if (CollectionUtils.isNotEmpty(result)) {
+            masterKeyByte = (byte[]) result.get(0);
+        }
+
+        if (masterKeyByte != null && masterKeyByte.length > 0) {
+            logger.debug("<== RangerMasterKey.getMasterKey()");
+
+            return decryptMasterKey(masterKeyByte, password, encryptedPassString);
+        } else {
+            throw new Exception("No Master Key Found");
         }
     }
 
@@ -194,206 +243,186 @@ public class RangerMasterKey implements RangerKMSMKI {
      * key generation was unsuccessful or the master key already exists
      */
     @Override
-    public boolean generateMasterKey(String password) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.generateMasterKey()");
-        }
-        logger.info("Generating Master Key...");
+    public boolean reencryptOrUpdateMK(String mkPassword) {
+        logger.debug("==> RangerMasterKey.reencryptOrUpdateMK");
 
-        init();
-        if( ! checkMKExistence(this.masterKeyDao)) {
-            logger.info("Master Key doesn't exist in DB, Generating the Master Key");
-            String encryptedMasterKey = encryptMasterKey(password);
-            String savedKey = saveEncryptedMK(paddingString + "," + encryptedMasterKey);
-            if (savedKey != null && !savedKey.trim().equals("")) {
-                if (logger.isDebugEnabled()) {
-                    logger.debug("Master Key Created with id = " + savedKey);
-                    logger.debug("<== RangerMasterKey.generateMasterKey()");
-                }
-                return true;
-            }
-        } else {
-            if (logger.isDebugEnabled()) {
-                logger.debug("Ranger Master Key already exists in the DB, returning.");
-            }
+        boolean isMKReencrypted = false;
+        // Fetch MK and check the last CryptoAlgo used for encryption
+        List result = getEncryptedMK();
+        String encryptedPassString = null;
+        byte[] masterKeyByte = null;
+        if (CollectionUtils.isNotEmpty(result) && result.size() == 2) {
+            masterKeyByte = (byte[]) result.get(0);
+            encryptedPassString = (String) result.get(1);
+        } else if (CollectionUtils.isNotEmpty(result)) {
+            masterKeyByte = (byte[]) result.get(0);
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.generateMasterKey()");
+        if (encryptedPassString == null) {
+            getPasswordParam(mkPassword);
         }
-        return false;
+
+        RangerCryptoKDFSuite encrCryptoAlgo = this.cryptoConfigApi.getCryptoAlgorithm();
+        RangerCipherSuite cipherSuite       = this.cryptoConfigApi.getCipher();
+
+        if (null != masterKeyByte &&
+                (!encrCryptoAlgo.getKeyDerivationAlgoName().equalsIgnoreCase((this.pbeKDFAlgo.getKeyDerivationAlgoName()))
+                        || !cipherSuite.getCipherTransformation().equalsIgnoreCase(this.mkCipher.getCipherTransformation()))) {
+            logger.info("MasterKey key material was encrypted using KDF {} and Cipher {} , going to re-encrypt using KDF {} and Cipher {}", this.pbeKDFAlgo, this.mkCipher, encrCryptoAlgo, cipherSuite);
+            try {
+                KeyEncryptor.EncryptKeyResponse<byte[]> response = this.kmsKeyCryptoAPI.reencryptKey(masterKeyByte, mkPassword, prepareCryptoParamsFromCurrentState(), Optional.of(MK_AAD_FOR_GCM_MODE));
+
+                updateEncryptedMK(buildMKMetaInfo(response.getIv(), response.getEncryptedContent()));
+                isMKReencrypted = true;
+                logger.info("MasterKey key material got re-encrypted and saved to the DB");
+            } catch (Throwable e) {
+                logger.error(" Error while re-encrypting the  MasterKey", e);
+                throw new RuntimeException(e);
+            }
+        }
+
+        logger.debug("<== RangerMasterKey.reencryptMKWithFipsAlgo");
+
+        return isMKReencrypted;
     }
 
-    public void generateMKFromHSMMK(String password, byte[] key) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.generateMKFromHSMMK()");
-        }
+    @Override
+    public boolean setExternalKeyAsMK(String password, byte[] key)throws Throwable {
+        logger.debug("==> RangerMasterKey.setExternalKeyAsMK()");
 
-        if( ! checkMKExistence(this.masterKeyDao)) {
-            logger.info("Master Key doesn't exist in DB, Generating the Master Key");
-            String encryptedMasterKey = encryptMasterKey(password, key);
-            String savedKey = saveEncryptedMK(paddingString + "," + encryptedMasterKey);
+        boolean keySetAsMK = false;
+
+        if (!checkMKExistence(this.masterKeyDao)) {
+            logger.info("Master Key doesn't exist in DB, encrypting and storing the provided Master Key");
+
+            KeyEncryptor.EncryptKeyResponse<byte[]> response = this.kmsKeyCryptoAPI.encryptKey(key, password, Optional.of(MK_AAD_FOR_GCM_MODE));
+
+            String savedKey           = saveEncryptedMK(buildMKMetaInfo(response.getIv(), response.getEncryptedContent()));
+
             if (savedKey != null && !savedKey.trim().equals("")) {
-                if (logger.isDebugEnabled()) {
-                    logger.debug("Master Key Created with id = " + savedKey);
-                    logger.debug("<== RangerMasterKey.generateMKFromHSMMK()");
-                }
+                keySetAsMK = true;
+                logger.info("Master Key Created with id = {}", savedKey);
+                logger.debug("<== RangerMasterKey.setExternalKeyAsMK()");
             }
         } else {
-            if (logger.isDebugEnabled()) {
-                logger.debug("Ranger Master Key already exists in the DB, returning.");
-            }
+            String errMsg = "Ranger Master Key already exists in the DB, returning.";
+            logger.warn(errMsg);
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.generateMKFromHSMMK()");
-        }
+        logger.debug("<== RangerMasterKey.setExternalKeyAsMK()");
+
+        return keySetAsMK;
     }
 
     private String decryptMasterKey(byte[] masterKey, String password, String encryptedPassString) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.decryptMasterKey()");
-            logger.debug("Decrypting Master Key...");
-        }
-        if (encryptedPassString == null) {
-            getPasswordParam(password);
-        }
-        PBEKeySpec pbeKeyspec = getPBEParameterSpec(password);
-        byte[] masterKeyFromDBDecrypted = decryptKey(masterKey, pbeKeyspec);
-        SecretKey masterKeyFromDB = getMasterKeyFromBytes(masterKeyFromDBDecrypted);
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.decryptMasterKey()");
-        }
+        logger.debug("==> RangerMasterKey.decryptMasterKey()");
+        logger.debug("Decrypting Master Key...");
+
+        SecretKey masterKeyFromDB = decryptMasterKeySK(masterKey, password, encryptedPassString);
+
+        logger.debug("<== RangerMasterKey.decryptMasterKey()");
+
         return Base64.encode(masterKeyFromDB.getEncoded());
     }
 
-    public static void getPasswordParam(String paddedEncryptedPwd) {
-        String[] encryptedPwd = null;
-        if (paddedEncryptedPwd != null && paddedEncryptedPwd.contains(",")) {
-            encryptedPwd = Lists.newArrayList(Splitter.on(",").split(paddedEncryptedPwd)).toArray(new String[0]);
-        }
-        if (encryptedPwd != null && encryptedPwd.length >= 7) {
-            int index = 0;
-            MK_CIPHER = encryptedPwd[index];
-            MK_KeySize = Integer.parseInt(encryptedPwd[++index]);
-            SALT_SIZE = Integer.parseInt(encryptedPwd[++index]);
-            PBE_ALGO = encryptedPwd[++index];
-            MD_ALGO = encryptedPwd[++index];
-            ITERATION_COUNT = Integer.parseInt(encryptedPwd[++index]);
-            SALT = encryptedPwd[++index];
-            password = encryptedPwd[++index];
-        } else {
-            MK_CIPHER = DEFAULT_MK_CIPHER;
-            MK_KeySize = DEFAULT_MK_KeySize;
-            SALT_SIZE = DEFAULT_SALT_SIZE;
-            PBE_ALGO = DEFAULT_CRYPT_ALGO;
-            MD_ALGO = DEFAULT_MD_ALGO;
-            password = paddedEncryptedPwd;
-            SALT = password;
-            if (password != null) {
-                ITERATION_COUNT = password.toCharArray().length + 1;
-            }
-        }
-    }
-
-    public void generateMKFromKeySecureMK(String password, byte[] key) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.generateMKFromKeySecureMK()");
-        }
-
-        if( ! checkMKExistence(this.masterKeyDao)) {
-            logger.info("Master Key doesn't exist in DB, Generating the Master Key");
-            String encryptedMasterKey = encryptMasterKey(password, key);
-            String savedKey = saveEncryptedMK(paddingString + "," + encryptedMasterKey);
-            if (savedKey != null && !savedKey.trim().equals("")) {
-                logger.debug("Master Key Created with id = " + savedKey);
-            }
-        } else {
-            if (logger.isDebugEnabled()) {
-                logger.debug("Ranger Master Key already exists in the DB, returning.");
-            }
-        }
-
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.generateMKFromKeySecureMK()");
-        }
-    }
-
     private SecretKey decryptMasterKeySK(byte[] masterKey, String password, String encryptedPassString) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.decryptMasterKeySK()");
-        }
+        logger.debug("==> RangerMasterKey.decryptMasterKeySK()");
+
         if (encryptedPassString == null) {
             getPasswordParam(password);
         }
-        PBEKeySpec pbeKeyspec = getPBEParameterSpec(password);
-        byte[] masterKeyFromDBDecrypted = decryptKey(masterKey, pbeKeyspec);
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.decryptMasterKeySK()");
-        }
+
+        byte[] masterKeyFromDBDecrypted = this.kmsKeyCryptoAPI.decryptKey(masterKey, password, prepareCryptoParamsFromCurrentState(), Optional.of(MK_AAD_FOR_GCM_MODE));
+
+        logger.debug("<== RangerMasterKey.decryptMasterKeySK()");
+
         return getMasterKeyFromBytes(masterKeyFromDBDecrypted);
     }
 
     private List getEncryptedMK() {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.getEncryptedMK()");
-        }
+        logger.debug("==> RangerMasterKey.getEncryptedMK()");
+
         try {
             if (masterKeyDao != null) {
-                ArrayList ret = new ArrayList<>();
+                ArrayList               ret                = new ArrayList<>();
                 List<XXRangerMasterKey> lstRangerMasterKey = masterKeyDao.getAll();
+
                 if (lstRangerMasterKey.size() < 1) {
                     throw new Exception("No Master Key exists");
                 } else if (lstRangerMasterKey.size() > 1) {
                     throw new Exception("More than one Master Key exists");
                 } else {
                     XXRangerMasterKey rangerMasterKey = masterKeyDao.getById(lstRangerMasterKey.get(0).getId());
-                    String masterKeyStr = rangerMasterKey.getMasterKey();
+                    String            masterKeyStr    = rangerMasterKey.getMasterKey();
+
                     if (masterKeyStr.contains(",")) {
                         getPasswordParam(masterKeyStr);
+
                         ret.add(Base64.decode(password));
                         ret.add(masterKeyStr);
                     } else {
                         ret.add(Base64.decode(masterKeyStr));
                     }
-                    if (logger.isDebugEnabled()) {
-                        logger.debug("<== RangerMasterKey.getEncryptedMK()");
-                    }
+
+                    logger.debug("<== RangerMasterKey.getEncryptedMK()");
+
                     return ret;
                 }
             }
         } catch (Exception e) {
             logger.error("Unable to retrieve Master Key from the database!!!", e);
         }
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.getEncryptedMK()");
-        }
+
+        logger.debug("<== RangerMasterKey.getEncryptedMK()");
+
         return null;
     }
 
     private String saveEncryptedMK(String encryptedMasterKey) {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.saveEncryptedMK()");
-        }
+        logger.debug("==> RangerMasterKey.saveEncryptedMK()");
+
         XXRangerMasterKey xxRangerMasterKey = new XXRangerMasterKey();
-        xxRangerMasterKey.setCipher(MK_CIPHER);
-        xxRangerMasterKey.setBitLength(MK_KeySize);
+
+        xxRangerMasterKey.setCipher(this.cryptoConfigApi.getCipher().getCipherTransformation());
+        xxRangerMasterKey.setBitLength(this.cryptoConfigApi.getKeySize());
         xxRangerMasterKey.setMasterKey(encryptedMasterKey);
+
         try {
             if (masterKeyDao != null) {
                 XXRangerMasterKey rangerMasterKey = masterKeyDao.create(xxRangerMasterKey);
-                if (logger.isDebugEnabled()) {
-                    logger.debug("<== RangerMasterKey.saveEncryptedMK()");
-                }
+
+                logger.debug("<== RangerMasterKey.saveEncryptedMK()");
+
                 return rangerMasterKey.getId().toString();
             }
         } catch (Exception e) {
             logger.error("Error while saving master key in Database!!! ", e);
         }
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.saveEncryptedMK()");
-        }
+
+        logger.debug("<== RangerMasterKey.saveEncryptedMK()");
+
         return null;
+    }
+
+    private void updateEncryptedMK(String encryptedMasterKey) throws Exception {
+        logger.debug("==> RangerMasterKey.updateEncryptedMK()");
+        try {
+            if (masterKeyDao != null) {
+                XXRangerMasterKey rangerMasterKey = masterKeyDao.getAll().get(0);
+                if (rangerMasterKey != null) {
+                    rangerMasterKey.setMasterKey(encryptedMasterKey);
+                    masterKeyDao.update(rangerMasterKey);
+                }
+
+                logger.debug("<== RangerMasterKey.updateEncryptedMK()");
+            }
+        } catch (Exception e) {
+            String errorMsg = "Error while updating master key in Database!!! ";
+            logger.error(errorMsg, e);
+            throw new Exception("Error while updating master key in Database!!! ", e);
+        }
+
+        logger.debug("<== RangerMasterKey.updateEncryptedMK()");
     }
 
     /*
@@ -401,105 +430,96 @@ public class RangerMasterKey implements RangerKMSMKI {
         true: if Master Key exists
         fasle: If Master key doesn't exist.
      */
-    private boolean checkMKExistence(RangerMasterKeyDao rangerMKDao)
-    {
+    private boolean checkMKExistence(RangerMasterKeyDao rangerMKDao) {
         boolean mkExists = false;
 
         if (rangerMKDao != null) {
             mkExists = rangerMKDao.getAllCount() < 1 ? false : true;
         }
+
         return mkExists;
     }
 
-    private String encryptMasterKey(String password) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.encryptMasterKey()");
-        }
-        Key secretKey = generateMasterKey();
-        PBEKeySpec pbeKeySpec = getPBEParameterSpec(password);
-        byte[] masterKeyToDB = encryptKey(secretKey.getEncoded(), pbeKeySpec);
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.encryptMasterKey()");
-        }
-        return Base64.encode(masterKeyToDB);
+    private RangerKMSKeyCryptoAPI.KMSCryptoParams prepareCryptoParamsFromCurrentState() throws RangerKMSCryptoException {
+        return prepareCryptoParamsBuilderFromCurrentState().build();
     }
 
-    private String encryptMasterKey(String password, byte[] secretKey) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.encryptMasterKey()");
+    // To be used while decrypt operation
+    private KMSCryptoParamsBuilder prepareCryptoParamsBuilderFromCurrentState() throws RangerKMSCryptoException {
+        try {
+            RangerCryptoKDFSuite kdfSuite = pbeKDFAlgo;
+            KeySpecStrategy keySpecStrategy = kdfSuite.getKeyLength().isPresent() ? KeySpecStrategy.PASSWORD_SALT_ITERATIONCOUNT_KEYLENGTH : KeySpecStrategy.PASSWORD_SALT_ITERATIONCOUNT;
+            RangerCipherSuite mappedCipherSuite = mapToCorrectCipher(kdfSuite.getKeyDerivationAlgoName(), mkCipher);
+            String generatedSalt = generateSalt(mdAlgo, salt, saltSize);
+
+            return new KMSCryptoParamsBuilder(SaltGenerationStrategy.DETERMINISTIC, keySpecStrategy)
+                    .kdfAlgo(kdfSuite)
+                    .keySize(mkKeySize)
+                    .cipher(mappedCipherSuite)
+                    .saltSeed(generatedSalt)
+                    .saltSize(saltSize)
+                    .mdAlgo(mdAlgo)
+                    .iterationCount(iterationCount)
+                    .iv(null != iv ? Base64.decode(iv) : null);
+        } catch (Exception e) {
+            String errMsg = "Error while preparing cryptoParams from current state";
+            logger.error(errMsg, e);
+            throw new RangerKMSCryptoException(errMsg, e);
         }
-        PBEKeySpec pbeKeySpec = getPBEParameterSpec(password);
-        byte[] masterKeyToDB = encryptKey(secretKey, pbeKeySpec);
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.encryptMasterKey()");
-        }
-        return Base64.encode(masterKeyToDB);
     }
 
-    private Key generateMasterKey() throws NoSuchAlgorithmException {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.generateMasterKey()");
-        }
-        KeyGenerator kg = KeyGenerator.getInstance(MK_CIPHER);
-        kg.init(MK_KeySize);
-        return kg.generateKey();
-    }
+    /*
+        Earlier, only PBEWith<MessageDigestFunction>And<Cipher> type of algorithm was being used and there same algo name is used for key derivation as well as Cipher.
+        Actually, exact key derivation and cipher is derived and used by the SecurityProviders. It was not explicit.
+        Now, KMS has started supporting separate KeyDerivationFunction (KDF) and separate Cipher.
+        This is the recommended approach.
+        Following mapping is required to support backward-compatibility
+         1. Upgrade Case:
+            Example 1:
+             Cipher :           AES
+             EncryptionAlgo:    PBEWithMD5AndTripleDES
 
-    private PBEKeySpec getPBEParameterSpec(String password) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.getPBEParameterSpec()");
-        }
-        MessageDigest md = MessageDigest.getInstance(MD_ALGO);
-        byte[] saltGen = md.digest(SALT.getBytes());
-        byte[] salt = new byte[SALT_SIZE];
-        System.arraycopy(saltGen, 0, salt, 0, SALT_SIZE);
-        return new PBEKeySpec(password.toCharArray(), salt, ITERATION_COUNT);
-    }
+             Mapped value :     PBEWithMD5AndTripleDES
 
-    private byte[] encryptKey(byte[] data, PBEKeySpec keyspec) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.encryptKey()");
-        }
-        SecretKey key = getPasswordKey(keyspec);
-        if (keyspec.getSalt() != null) {
-            PBEParameterSpec paramSpec = new PBEParameterSpec(keyspec.getSalt(), keyspec.getIterationCount());
-            Cipher c = Cipher.getInstance(key.getAlgorithm());
-            c.init(Cipher.ENCRYPT_MODE, key, paramSpec);
-            if (logger.isDebugEnabled()) {
-                logger.debug("<== RangerMasterKey.encryptKey()");
-            }
-            return c.doFinal(data);
-        }
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.encryptKey()");
-        }
-        return null;
-    }
+           2. Fresh Cluster:
+           Fresh cluster after this code is expected to use complete format for Cipher, that is, AES/<MODE>/<PADDING>
+           Example:  AES/CTR/NoPadding
+           In fresh cluster, if only "AES" is used as cipher with KDF that requires separate Cipher, it would fail at runtime.
+           Like, only AES can't be used with PBKDF2WithHmacSHA256. It requires proper Cipher.
+           It would work with PBEWith<MessageDigestFunction>And<Cipher> type of algorithms.
+         */
+    RangerCipherSuite mapToCorrectCipher(String kdfAlgo, RangerCipherSuite defaultCipherSuite) {
+        RangerCipherSuite mappedCipherSuite = defaultCipherSuite;
 
-    private SecretKey getPasswordKey(PBEKeySpec keyspec) throws Throwable {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> RangerMasterKey.getPasswordKey()");
+        if (RangerCryptoKDFSuite.canKDFAlgoBeUsedAsCipher(kdfAlgo)) { // that is, the KDF is of type PBEWith<MD>And<Cipher>
+            mappedCipherSuite = SupportedCipherSuite.convert(kdfAlgo);
         }
-        SecretKeyFactory factory = SecretKeyFactory.getInstance(PBE_ALGO);
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== RangerMasterKey.getPasswordKey()");
-        }
-        return factory.generateSecret(keyspec);
-    }
 
-    private byte[] decryptKey(byte[] encrypted, PBEKeySpec keySpec) throws Throwable {
-        SecretKey key = getPasswordKey(keySpec);
-        if (keySpec.getSalt() != null) {
-            PBEParameterSpec paramSpec = new PBEParameterSpec(keySpec.getSalt(), keySpec.getIterationCount());
-            Cipher c = Cipher.getInstance(key.getAlgorithm());
-            c.init(Cipher.DECRYPT_MODE, key, paramSpec);
-            return c.doFinal(encrypted);
-        }
-        return null;
+        return mappedCipherSuite;
     }
 
     private SecretKey getMasterKeyFromBytes(byte[] keyData) {
-        return new SecretKeySpec(keyData, MK_CIPHER);
+        return new SecretKeySpec(keyData, mkCipher.getCipherAlgoName());
     }
 
+    private String generateSalt(String mdAlgoName, String initialSalt, int saltSize) throws RangerKMSCryptoException {
+        return Base64.encode(((RangerKMSCryptoManager) this.kmsKeyCryptoAPI).getSaltGenerator(SaltGenerationStrategy.DETERMINISTIC, mdAlgoName, initialSalt).generateSalt(saltSize));
+    }
+
+    // Following methods MUST NOT BE USED FOR PROD CODE. IT HAS BEEN EXPOSED ONLY FOR UnitTesting.
+
+    @VisibleForTesting
+    RangerCryptoKDFSuite getMKEncryptionAlgoName() {
+        List result = getEncryptedMK();
+        String encryptedPassString = null;
+        if (CollectionUtils.isNotEmpty(result) && result.size() == 2) {
+            encryptedPassString = (String) result.get(1);
+        }
+
+        if (StringUtils.isEmpty(encryptedPassString)) {
+            getPasswordParam("masterKeyStr");
+        }
+
+        return  this.pbeKDFAlgo;
+    }
 }
