@@ -19,6 +19,7 @@ package org.apache.ranger.security.handler;
 import org.apache.ranger.biz.SessionMgr;
 import org.apache.ranger.biz.UserMgr;
 import org.apache.ranger.common.PropertiesUtil;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -36,12 +38,16 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.ldap.authentication.LdapAuthenticator;
 import org.springframework.security.provisioning.JdbcUserDetailsManager;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -66,6 +72,9 @@ public class TestRangerAuthenticationProvider {
     private UserMgr                      userMgr;
     private SessionMgr                   sessionMgr;
     private JdbcUserDetailsManager       userDetailsManager;
+    private ServerSocket                 ldapUrlSocket;
+    private AtomicInteger                connectionCount;
+    private Thread                       connectionAcceptor;
 
     @BeforeEach
     public void setUp() throws Exception {
@@ -79,6 +88,17 @@ public class TestRangerAuthenticationProvider {
         setPrivateField(provider, "userDetailsService", userDetailsManager);
 
         PropertiesUtil.getPropertiesMap().clear();
+    }
+
+    @AfterEach
+    public void tearDown() throws Exception {
+        if (ldapUrlSocket != null && !ldapUrlSocket.isClosed()) {
+            ldapUrlSocket.close();
+        }
+
+        if (connectionAcceptor != null) {
+            connectionAcceptor.join(5000);
+        }
     }
 
     @Test
@@ -337,6 +357,208 @@ public class TestRangerAuthenticationProvider {
         UsernamePasswordAuthenticationToken input = new UsernamePasswordAuthenticationToken(username, "pw");
         DisabledException thrown = assertThrows(DisabledException.class, () -> adProvider.authenticate(input));
         assertNotNull(thrown);
+    }
+
+    /**
+     * search-bind mode is strict: after the service-account bind attempt fails,
+     * the UPN path must not be invoked at all - exactly one connection attempt
+     * (the old dispatcher would make two: search+bind, then the UPN path).
+     */
+    @Test
+    public void searchBind_mode_noUpnFallback() throws Exception {
+        startConnectionCounter();
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.mode", "search-bind");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.url", "ldap://127.0.0.1:" + ldapUrlSocket.getLocalPort());
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.domain", "example.com");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.dn", "cn=admin,dc=example,dc=com");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.password", "secret");
+
+        provider.setRangerAuthenticationMethod("ACTIVE_DIRECTORY");
+        when(sessionMgr.isLoginIdLocked("user")).thenReturn(false);
+        when(userDetailsManager.loadUserByUsername("user"))
+                .thenReturn(User.withUsername("user").password("sha-junk").roles("USER").build());
+
+        UsernamePasswordAuthenticationToken input = new UsernamePasswordAuthenticationToken("user", "pass");
+
+        assertThrows(BadCredentialsException.class, () -> provider.authenticate(input));
+
+        assertEquals(1, connectionCount.get(), "search-bind mode must open exactly one connection (service bind), no UPN fallback");
+    }
+
+    /**
+     * upn-bind mode is strict: only the direct user-bind path runs, the
+     * service-account search+bind path is never invoked.
+     */
+    @Test
+    public void upnBind_mode_noSearchBind() throws Exception {
+        startConnectionCounter();
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.mode", "upn-bind");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.url", "ldap://127.0.0.1:" + ldapUrlSocket.getLocalPort());
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.domain", "example.com");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.base.dn", "dc=example,dc=com");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.dn", "cn=admin,dc=example,dc=com");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.password", "secret");
+
+        provider.setRangerAuthenticationMethod("ACTIVE_DIRECTORY");
+        when(sessionMgr.isLoginIdLocked("user")).thenReturn(false);
+        when(userDetailsManager.loadUserByUsername("user"))
+                .thenReturn(User.withUsername("user").password("sha-junk").roles("USER").build());
+
+        UsernamePasswordAuthenticationToken input = new UsernamePasswordAuthenticationToken("user", "pass");
+
+        assertThrows(BadCredentialsException.class, () -> provider.authenticate(input));
+
+        assertEquals(1, connectionCount.get(), "upn-bind mode must open exactly one connection (user bind), no search+bind");
+    }
+
+    /**
+     * upn-bind requires ranger.ldap.ad.base.dn: the search root must come from
+     * an explicitly configured DN, not silently from the domain. A missing
+     * base.dn rejects the authentication before any directory access.
+     */
+    @Test
+    public void upnBind_mode_requiresBaseDn() throws Exception {
+        startConnectionCounter();
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.mode", "upn-bind");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.url", "ldap://127.0.0.1:" + ldapUrlSocket.getLocalPort());
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.domain", "example.com");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.dn", "cn=admin,dc=example,dc=com");
+
+        provider.setRangerAuthenticationMethod("ACTIVE_DIRECTORY");
+
+        UsernamePasswordAuthenticationToken input = new UsernamePasswordAuthenticationToken("user", "pass");
+        Authentication result = provider.getADAuthentication(input);
+
+        assertNotNull(result);
+        assertFalse(result.isAuthenticated());
+        assertEquals(0, connectionCount.get(), "upn-bind mode without base.dn must not touch the directory at all");
+    }
+
+    /**
+     * In upn-bind mode the search filter comes from
+     * ranger.ldap.ad.upn.searchfilter with Spring's native semantics
+     * ({0} = user@domain), defaulting to the userPrincipalName filter.
+     */
+    @Test
+    public void upnBind_searchFilter_defaultAndOverride() {
+        assertEquals("(&(objectClass=user)(userPrincipalName={0}))",
+                     RangerAuthenticationProvider.upnSearchFilter());
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.upn.searchfilter",
+                                              "(&(objectClass=person)(sAMAccountName={0}))");
+        assertEquals("(&(objectClass=person)(sAMAccountName={0}))",
+                     RangerAuthenticationProvider.upnSearchFilter());
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.upn.searchfilter", " ");
+        assertEquals("(&(objectClass=user)(userPrincipalName={0}))",
+                     RangerAuthenticationProvider.upnSearchFilter());
+    }
+
+    /**
+     * legacy mode (the default) preserves the pre-fix sequence exactly:
+     * search+bind attempt first (even with an empty bind dn, i.e. an anonymous
+     * bind attempt), then the UPN path with the original filter semantics.
+     */
+    @Test
+    public void legacy_mode_preservesBindThenUpnSequence() throws Exception {
+        startConnectionCounter();
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.mode", "legacy");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.url", "ldap://127.0.0.1:" + ldapUrlSocket.getLocalPort());
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.domain", "example.com");
+
+        provider.setRangerAuthenticationMethod("ACTIVE_DIRECTORY");
+        when(sessionMgr.isLoginIdLocked("user")).thenReturn(false);
+        when(userDetailsManager.loadUserByUsername("user"))
+                .thenReturn(User.withUsername("user").password("sha-junk").roles("USER").build());
+
+        UsernamePasswordAuthenticationToken input = new UsernamePasswordAuthenticationToken("user", "pass");
+
+        assertThrows(BadCredentialsException.class, () -> provider.authenticate(input));
+
+        assertEquals(2, connectionCount.get(), "legacy mode preserves the pre-fix bind-then-UPN sequence");
+    }
+
+    @Test
+    public void unknownAdBindMode_fallsBackToLegacy() throws Exception {
+        startConnectionCounter();
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.mode", "bogus");
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.url", "ldap://127.0.0.1:" + ldapUrlSocket.getLocalPort());
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.domain", "example.com");
+
+        provider.setRangerAuthenticationMethod("ACTIVE_DIRECTORY");
+        when(sessionMgr.isLoginIdLocked("user")).thenReturn(false);
+        when(userDetailsManager.loadUserByUsername("user"))
+                .thenReturn(User.withUsername("user").password("sha-junk").roles("USER").build());
+
+        UsernamePasswordAuthenticationToken input = new UsernamePasswordAuthenticationToken("user", "pass");
+
+        assertThrows(BadCredentialsException.class, () -> provider.authenticate(input));
+
+        assertEquals(2, connectionCount.get(), "an unknown mode value falls back to the legacy sequence");
+    }
+
+    /**
+     * The JDBC fallback for local accounts is preserved in every AD mode.
+     */
+    @Test
+    public void authenticate_localJdbcAccount_worksInUpnBindMode() {
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.mode", "upn-bind");
+        provider.setRangerAuthenticationMethod("ACTIVE_DIRECTORY");
+
+        String username = "dave";
+        String rawPwd   = "pw";
+        String encoded  = new RangerCustomPasswordEncoder(username, "SHA-256").encode(rawPwd);
+        when(sessionMgr.isLoginIdLocked(username)).thenReturn(false);
+        when(userDetailsManager.loadUserByUsername(username))
+                .thenReturn(User.withUsername(username).password(encoded).roles("USER").build());
+
+        UsernamePasswordAuthenticationToken input  = new UsernamePasswordAuthenticationToken(username, rawPwd);
+        Authentication                      result = provider.authenticate(input);
+
+        assertNotNull(result);
+        assertTrue(result.isAuthenticated());
+        assertEquals(username, ((UserDetails) result.getPrincipal()).getUsername());
+    }
+
+    /**
+     * ranger.ldap.ad.bind.mode ships as an empty value in conf.dist: empty,
+     * blank or absent values all mean legacy; surrounding whitespace is trimmed.
+     */
+    @Test
+    public void adBindMode_normalizesEmptyAndWhitespace() {
+        assertEquals("legacy", RangerAuthenticationProvider.adBindMode());
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.mode", "");
+        assertEquals("legacy", RangerAuthenticationProvider.adBindMode());
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.mode", "  ");
+        assertEquals("legacy", RangerAuthenticationProvider.adBindMode());
+
+        PropertiesUtil.getPropertiesMap().put("ranger.ldap.ad.bind.mode", " upn-bind ");
+        assertEquals("upn-bind", RangerAuthenticationProvider.adBindMode());
+    }
+
+    private void startConnectionCounter() throws IOException {
+        ldapUrlSocket      = new ServerSocket(0);
+        connectionCount    = new AtomicInteger();
+        connectionAcceptor = new Thread(() -> {
+            while (!ldapUrlSocket.isClosed()) {
+                try {
+                    Socket socket = ldapUrlSocket.accept();
+                    connectionCount.incrementAndGet();
+                    socket.close(); // no LDAP handshake - the client fails fast
+                } catch (IOException e) {
+                    return;
+                }
+            }
+        }, "test-ldap-connection-counter");
+        connectionAcceptor.setDaemon(true);
+        connectionAcceptor.start();
     }
 
     private static void setPrivateField(Object target, String fieldName, Object value) throws Exception {
