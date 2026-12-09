@@ -4151,6 +4151,161 @@ public class TestServiceREST {
     }
 
     @Test
+    void testRevokeAccessWithNullRequestIsIgnored() throws Exception {
+        HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+
+        RESTResponse response = serviceREST.revokeAccess("HDFS_1", null, request);
+
+        Assertions.assertNotNull(response);
+        Mockito.verifyNoInteractions(serviceUtil);
+        Mockito.verifyNoInteractions(restErrorUtil);
+    }
+
+    @Test
+    void testSecureRevokeAccessWithNullRequestBlocksAuditorsAndIsIgnored() throws Exception {
+        HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+
+        RESTResponse response = serviceREST.secureRevokeAccess("HDFS_1", null, request);
+
+        Assertions.assertNotNull(response);
+        Mockito.verify(bizUtil).blockAuditorRoleUser();
+        Mockito.verifyNoInteractions(serviceUtil);
+        Mockito.verifyNoInteractions(restErrorUtil);
+    }
+
+    @Test
+    void testSecureGrantAccessWithNullRequestIsRejectedBeforeBlockingAuditors() {
+        HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+
+        Mockito.when(restErrorUtil.createRESTException(Mockito.eq(HttpServletResponse.SC_BAD_REQUEST), Mockito.anyString(), Mockito.eq(false)))
+                .thenReturn(new WebApplicationException());
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.secureGrantAccess("HDFS_1", null, request));
+
+        Mockito.verifyNoInteractions(bizUtil);
+    }
+
+    @Test
+    void testRevokeAccessDoesNotMapConcurrentErrorsToConflict409() throws Exception {
+        HttpServletRequest request       = Mockito.mock(HttpServletRequest.class);
+        String             serviceName   = "HDFS_1";
+        String             message       = "Duplicate key x_policy_UK_service_signature";
+        GrantRevokeRequest revokeRequest = new GrantRevokeRequest();
+
+        Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
+        Mockito.doThrow(new RuntimeException(message)).when(bizUtil).failUnauthenticatedIfNotAllowed();
+        Mockito.when(restErrorUtil.createRESTException(message)).thenReturn(new WebApplicationException());
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.revokeAccess(serviceName, revokeRequest, request));
+
+        Mockito.verify(restErrorUtil).createRESTException(message);
+        Mockito.verify(restErrorUtil, Mockito.never()).createRESTException(Mockito.eq(HttpServletResponse.SC_CONFLICT), Mockito.anyString(), Mockito.anyBoolean());
+    }
+
+    @Test
+    void testSecureRevokeAccessDoesNotMapConcurrentErrorsToConflict409() throws Exception {
+        HttpServletRequest request       = Mockito.mock(HttpServletRequest.class);
+        String             serviceName   = "HDFS_1";
+        String             message       = "org.eclipse.persistence.exceptions.OptimisticLockException";
+        GrantRevokeRequest revokeRequest = new GrantRevokeRequest();
+
+        Mockito.when(serviceUtil.isValidService(serviceName, request)).thenReturn(true);
+        Mockito.when(daoManager.getXXService().findByName(serviceName)).thenThrow(new RuntimeException(message));
+        Mockito.when(restErrorUtil.createRESTException(message)).thenReturn(new WebApplicationException());
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.secureRevokeAccess(serviceName, revokeRequest, request));
+
+        Mockito.verify(restErrorUtil).createRESTException(message);
+        Mockito.verify(restErrorUtil, Mockito.never()).createRESTException(Mockito.eq(HttpServletResponse.SC_CONFLICT), Mockito.anyString(), Mockito.anyBoolean());
+    }
+
+    @Test
+    void testOpenGrantAndRevokeRejectAuditorGrantor() throws Exception {
+        HttpServletRequest request    = Mockito.mock(HttpServletRequest.class);
+        String             serviceName = "HDFS_1";
+        VXUser             auditor    = Mockito.mock(VXUser.class);
+
+        Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
+        mockValidateGrantRevokeRequest();
+        Mockito.when(xUserService.getXUserByUserName(Mockito.anyString())).thenReturn(auditor);
+        Mockito.when(auditor.getUserRoleList()).thenReturn(Collections.singletonList(RangerConstants.ROLE_ADMIN_AUDITOR));
+        Mockito.when(bizUtil.isConfigSuperUser(Mockito.any())).thenReturn(false);
+        Mockito.when(restErrorUtil.generateRESTException(Mockito.any(VXResponse.class))).thenReturn(new WebApplicationException());
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.grantAccess(serviceName, createValidGrantRevokeRequest(), request));
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.revokeAccess(serviceName, createValidGrantRevokeRequest(), request));
+
+        Mockito.verify(restErrorUtil, Mockito.times(2)).generateRESTException(Mockito.any(VXResponse.class));
+        Mockito.verify(svcStore, Mockito.never()).createPolicy(Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).updatePolicy(Mockito.any());
+    }
+
+    @Test
+    void testOpenGrantAndRevokeRejectGrantorWithoutPermission() throws Exception {
+        HttpServletRequest request     = Mockito.mock(HttpServletRequest.class);
+        String             serviceName = "HDFS_1";
+
+        Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
+        mockValidateGrantRevokeRequest();
+        Mockito.when(svcStore.getServiceByName(serviceName)).thenReturn(Mockito.mock(RangerService.class));
+        Mockito.when(restErrorUtil.createGrantRevokeRESTException(Mockito.anyString())).thenReturn(new WebApplicationException());
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.grantAccess(serviceName, createValidGrantRevokeRequest(), request));
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.revokeAccess(serviceName, createValidGrantRevokeRequest(), request));
+
+        Mockito.verify(restErrorUtil).createGrantRevokeRESTException("User doesn't have necessary permission to grant access");
+        Mockito.verify(restErrorUtil).createGrantRevokeRESTException("User doesn't have necessary permission to revoke access");
+        Mockito.verify(svcStore, Mockito.never()).createPolicy(Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).updatePolicy(Mockito.any());
+    }
+
+    @Test
+    void testSecureGrantAndRevokeRejectGrantorWithoutPermission() throws Exception {
+        HttpServletRequest request     = Mockito.mock(HttpServletRequest.class);
+        String             serviceName = "HDFS_1";
+
+        Mockito.when(serviceUtil.isValidService(serviceName, request)).thenReturn(true);
+        Mockito.when(daoManager.getXXService().findByName(Mockito.anyString())).thenReturn(Mockito.mock(XXService.class));
+        Mockito.when(daoManager.getXXServiceDef().getById(Mockito.anyLong())).thenReturn(Mockito.mock(XXServiceDef.class));
+        Mockito.when(svcStore.getServiceByName(serviceName)).thenReturn(Mockito.mock(RangerService.class));
+        mockValidateGrantRevokeRequest();
+        Mockito.when(bizUtil.isAdmin()).thenReturn(true);
+        Mockito.when(restErrorUtil.createGrantRevokeRESTException(Mockito.anyString())).thenReturn(new WebApplicationException());
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.secureGrantAccess(serviceName, createValidGrantRevokeRequest(), request));
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.secureRevokeAccess(serviceName, createValidGrantRevokeRequest(), request));
+
+        Mockito.verify(restErrorUtil).createGrantRevokeRESTException("User doesn't have necessary permission to grant access");
+        Mockito.verify(restErrorUtil).createGrantRevokeRESTException("User doesn't have necessary permission to revoke access");
+        Mockito.verify(svcStore, Mockito.never()).createPolicy(Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).updatePolicy(Mockito.any());
+    }
+
+    @Test
+    void testSecureGrantAndRevokeUseKeyAdminRuleForKmsService() throws Exception {
+        HttpServletRequest request     = Mockito.mock(HttpServletRequest.class);
+        String             serviceName = "KMS_1";
+        XXServiceDef       kmsDef      = Mockito.mock(XXServiceDef.class);
+
+        Mockito.when(serviceUtil.isValidService(serviceName, request)).thenReturn(true);
+        Mockito.when(daoManager.getXXService().findByName(Mockito.anyString())).thenReturn(Mockito.mock(XXService.class));
+        Mockito.when(daoManager.getXXServiceDef().getById(Mockito.anyLong())).thenReturn(kmsDef);
+        Mockito.when(kmsDef.getImplclassname()).thenReturn(EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME);
+        Mockito.when(svcStore.getServiceByName(serviceName)).thenReturn(Mockito.mock(RangerService.class));
+        mockValidateGrantRevokeRequest();
+        Mockito.when(bizUtil.isAdmin()).thenReturn(true);
+        Mockito.when(bizUtil.isUserRangerAdmin(Mockito.anyString())).thenReturn(true); // ignored for KMS: only key admins and allowed users can grant/revoke
+        Mockito.when(bizUtil.isKeyAdmin()).thenReturn(false);
+        Mockito.when(restErrorUtil.createGrantRevokeRESTException(Mockito.anyString())).thenReturn(new WebApplicationException());
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.secureGrantAccess(serviceName, createValidGrantRevokeRequest(), request));
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.secureRevokeAccess(serviceName, createValidGrantRevokeRequest(), request));
+
+        Mockito.verify(restErrorUtil, Mockito.times(2)).createGrantRevokeRESTException(Mockito.anyString());
+        Mockito.verify(svcStore, Mockito.never()).createPolicy(Mockito.any());
+    }
+
+    @Test
     void testGrantAccessCreatePolicySignatureConflictMergeSucceeds() throws Exception {
         HttpServletRequest request      = Mockito.mock(HttpServletRequest.class);
         String             serviceName  = "svc-test";
