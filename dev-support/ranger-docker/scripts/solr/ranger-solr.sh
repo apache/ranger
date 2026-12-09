@@ -34,12 +34,10 @@ then
   KERBEROS_KEYTAB="-Dsolr.kerberos.keytab=/etc/keytabs/HTTP.keytab"
   KERBEROS_PRINCIPAL="-Dsolr.kerberos.principal=HTTP/ranger-solr.rangernw@EXAMPLE.COM"
   COOKIE_DOMAIN="-Dsolr.kerberos.cookie.domain=ranger-solr.rangernw"
-  KERBEROS_NAME_RULES="-Dsolr.kerberos.name.rules=RULE:[2:\$1/\$2@\$0]([ndj]n/.*@EXAMPLE\.COM)s/.*/hdfs/\
-RULE:[2:\$1/\$2@\$0]([rn]m/.*@EXAMPLE\.COM)s/.*/yarn/\
-RULE:[2:\$1/\$2@\$0](jhs/.*@EXAMPLE\.COM)s/.*/mapred/\
-DEFAULT"
+  # Name rules live in solr-security.json. Do not pass them on the Java command
+  # line: the inner su shell expands $1/$2/$0, and newlines split the exec.
 
-  export SOLR_AUTHENTICATION_OPTS="${JAAS_CONFIG} ${JAAS_APPNAME} ${KRB5_CONF} ${KERBEROS_KEYTAB} ${KERBEROS_PRINCIPAL} ${COOKIE_DOMAIN} ${KERBEROS_NAME_RULES}"
+  export SOLR_AUTHENTICATION_OPTS="${JAAS_CONFIG} ${JAAS_APPNAME} ${KRB5_CONF} ${KERBEROS_KEYTAB} ${KERBEROS_PRINCIPAL} ${COOKIE_DOMAIN}"
   export SOLR_AUTH_TYPE=kerberos
   export HADOOP_CONF_DIR=/opt/solr/server/resources
   export SOLR_AUTHENTICATION_OPTS="${SOLR_AUTHENTICATION_OPTS} -Dhadoop.security.authentication=kerberos"
@@ -64,16 +62,31 @@ then
   touch "${SOLR_INSTALL_DIR}"/.setupDone
 fi
 
-# conf/ and core.properties are bind-mounted; bootstrap if solr-precreate left an empty file
+# conf/ is bind-mounted, so solr-precreate sees the core directory and skips creation.
+# Write core.properties here. Do not bind-mount that path: if the source file is
+# missing, Docker creates a directory and Solr then loads zero cores.
 RANGER_AUDITS_CORE_DIR=/var/solr/data/ranger_audits
+CORE_PROPS="${RANGER_AUDITS_CORE_DIR}/core.properties"
 if [ -d "${RANGER_AUDITS_CORE_DIR}/conf" ]; then
-  if [ ! -s "${RANGER_AUDITS_CORE_DIR}/core.properties" ]; then
-    printf '%s\n' 'name=ranger_audits' 'config=solrconfig.xml' 'schema=managed-schema' 'dataDir=data' > "${RANGER_AUDITS_CORE_DIR}/core.properties"
+  if [ -d "${CORE_PROPS}" ]; then
+    rm -rf "${CORE_PROPS}"
+  fi
+  if [ ! -f "${CORE_PROPS}" ]; then
+    printf '%s\n' 'name=ranger_audits' 'config=solrconfig.xml' 'schema=managed-schema' 'dataDir=data' > "${CORE_PROPS}"
     mkdir -p "${RANGER_AUDITS_CORE_DIR}/data"
   fi
   chown -R solr:solr "${RANGER_AUDITS_CORE_DIR}" 2>/dev/null || true
 fi
 
-export PATH="/opt/solr/bin:/opt/solr/docker/scripts:/opt/solr/prometheus-exporter/bin:${PATH}"
+# The official solr image keeps its entrypoint scripts in different places:
+#   Solr 9+: /opt/solr/docker/scripts
+#   Solr 8.x: /opt/docker-solr/scripts
+if [ -x /opt/solr/docker/scripts/docker-entrypoint.sh ]; then
+  SOLR_DOCKER_SCRIPTS=/opt/solr/docker/scripts
+else
+  SOLR_DOCKER_SCRIPTS=/opt/docker-solr/scripts
+fi
+
+export PATH="/opt/solr/bin:${SOLR_DOCKER_SCRIPTS}:/opt/solr/prometheus-exporter/bin:${PATH}"
 export HADOOP_CONF_DIR="${HADOOP_CONF_DIR:-/opt/solr/server/resources}"
-su -p -c "export PATH=${PATH} HADOOP_CONF_DIR=${HADOOP_CONF_DIR} SOLR_SECURITY_MANAGER_ENABLED=${SOLR_SECURITY_MANAGER_ENABLED:-false} SOLR_OPTS=\"${SOLR_OPTS}\" SOLR_AUTHENTICATION_OPTS=\"${SOLR_AUTHENTICATION_OPTS}\" && /opt/solr/docker/scripts/docker-entrypoint.sh $*" solr
+su -p -c "export PATH=${PATH} HADOOP_CONF_DIR=${HADOOP_CONF_DIR} SOLR_SECURITY_MANAGER_ENABLED=${SOLR_SECURITY_MANAGER_ENABLED:-false} SOLR_OPTS=\"${SOLR_OPTS}\" SOLR_AUTHENTICATION_OPTS=\"${SOLR_AUTHENTICATION_OPTS}\" && ${SOLR_DOCKER_SCRIPTS}/docker-entrypoint.sh $*" solr

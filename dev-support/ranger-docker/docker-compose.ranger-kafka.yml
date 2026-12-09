@@ -36,10 +36,10 @@ services:
       # Readiness = broker reachable AND Ranger authorization ready. Both are required
       # before the audit ingestor/dispatcher (which depend_on this service_healthy) start.
       #
-      # 1) Broker reachability: the listener is SASL_PLAINTEXT/GSSAPI when KERBEROS_ENABLED=true,
-      #    so the probe must authenticate. kafka-broker-api-versions.sh only negotiates API
-      #    versions (no topic, no Ranger authz) and returns non-zero if the broker is
-      #    unreachable or auth fails.
+      # 1) Broker reachability: the listener accepts TCP. Do not use kafka-broker-api-versions.sh.
+      #    On Kafka 3.9 that command waits in BrokerApiVersionsCommand.awaitBrokers, and
+      #    RangerKafkaAuthorizer.authorizeByResourceType always returns DENIED, so the probe
+      #    never finishes. Docker then kills the shell at 15s and leaves the JVM running.
       # 2) Authorization readiness: RangerKafkaAuthorizer is fail-closed until the plugin
       #    downloads the dev_kafka policies from Ranger admin (created by create-ranger-services.py,
       #    a couple of minutes after startup). In that window even rangerauditserver is DENIED on
@@ -47,7 +47,7 @@ services:
       #    and the topic cannot be created. Gate on the plugin policy cache actually containing the
       #    ranger_audit grant, so "service_healthy" means "authz for the audit pipeline is ready".
       #    $$ escapes the var for the container shell.
-      test: [ "CMD-SHELL", "if [ \"$$KERBEROS_ENABLED\" = \"true\" ]; then kafka-broker-api-versions.sh --bootstrap-server ranger-kafka.rangernw:9092 --command-config /opt/kafka/config/kafka-client.properties > /dev/null 2>&1 || exit 1; else kafka-broker-api-versions.sh --bootstrap-server ranger-kafka.rangernw:9092 > /dev/null 2>&1 || exit 1; fi; grep -rq 'ranger_audit' /etc/ranger/dev_kafka/policycache/ 2>/dev/null" ]
+      test: [ "CMD-SHELL", "if [ \"$$KERBEROS_ENABLED\" = \"true\" ]; then grep -rq ranger_audit /etc/ranger/dev_kafka/policycache/ || exit 1; fi; bash -c 'echo >/dev/tcp/127.0.0.1/9092' >/dev/null 2>&1" ]
       interval: 15s
       timeout: 15s
       retries: 40

@@ -18,6 +18,9 @@
 
 if [ "${KERBEROS_ENABLED}" == "true" ]
 then
+  # This probe runs as root on the default cache (/tmp/krb5cc_0). kdestroy would
+  # delete a ticket an interactive shell just obtained with kinit.
+  export KRB5CCNAME=/tmp/krb5cc_ranger_hadoop_healthcheck
   kinit -kt /etc/keytabs/nn.keytab nn/`hostname -f`@EXAMPLE.COM
 fi
 
