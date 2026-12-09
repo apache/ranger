@@ -38,6 +38,7 @@ A Docker-based test execution framework that validates Apache Ranger service int
 | **kafka** | Kafka Ranger plugin enforcement via console producer (requires `ranger-kafka`) |
 | **pdp** | Live PDP REST authorization using dynamically refreshed service-account users |
 | **audit_ingestor** | Live Audit Ingestor REST authorization using dynamically refreshed service-account users |
+| **schemaregistry** | Schema Registry implied grants (`create`/`update`/`delete` imply `read`): service-def patch on upgrade, policy refresh, and allow/deny enforcement through `ranger-pdp` (base containers only) |
 
 ### Directory Structure
 
@@ -237,6 +238,14 @@ Brought up based on what you enter at the containers prompt (or `SELECTED_CONTAI
   export SELECTED_CONTAINERS=hadoop
   ./run-tests.sh postgres hdfs
   ```
+
+### Schema Registry suite notes
+- Needs only the base containers (`ranger` and `ranger-pdp`); there is no Schema Registry container. `ranger-pdp` evaluates the policies and the `schema-registry` service-def that it downloads from Ranger Admin.
+- The suite follows an upgrade: the stored service-def is reset to the one an old installation has (no implied grants), then the Java patch `PatchForSchemaRegistryServiceDefUpdate_J10075` is run inside the `ranger` container, as setup does on upgrade.
+- Tests verify that the patch updates the stored service-def, that the service's policy version moves while the policies stay unchanged, that `create` and `delete` allow `read`, and that a deny on `delete` also denies `read`.
+- The PDP polls Ranger Admin (30s by default), so the tests poll it for up to 150s after each change. Override the PDP endpoint with `PDP_URL` if it is not on `http://localhost:6500`.
+- `teardown_module` deletes the test service and policies and re-applies the implied grants if a test stopped half way.
+- Example: `./run-tests.sh postgres schemaregistry`
 
 ### JVM locale suite notes
 

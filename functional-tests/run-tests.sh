@@ -17,10 +17,10 @@
 
 # All available test suites (pytest folders)
 
-ALL_TEST_SUITES=(rolerest xuserrest servicerest tagrest hdfs kms api api_tests hive hbase kafka)
+ALL_TEST_SUITES=(rolerest xuserrest servicerest tagrest hdfs kms api api_tests hive hbase kafka schemaregistry)
 
 # Test-only suites (no docker-compose file needed)
-TEST_ONLY_SUITES=(rolerest xuserrest servicerest tagrest api api_tests)
+TEST_ONLY_SUITES=(rolerest xuserrest servicerest tagrest api api_tests schemaregistry)
 
 # All optional containers (on top of base services) — shown in the containers prompt
 # Each maps to a docker-compose file and a set of archives to download.
