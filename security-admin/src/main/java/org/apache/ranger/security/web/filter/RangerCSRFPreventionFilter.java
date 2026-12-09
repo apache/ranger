@@ -21,6 +21,8 @@ package org.apache.ranger.security.web.filter;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ranger.common.PropertiesUtil;
+import org.apache.ranger.plugin.util.JsonUtilsV2;
+import org.apache.ranger.view.VXResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,6 +52,9 @@ public class RangerCSRFPreventionFilter implements Filter {
     public static final String HEADER_DEFAULT                 = "X-XSRF-HEADER";
     public static final String HEADER_USER_AGENT              = "User-Agent";
     public static final String CSRF_TOKEN                     = "_csrfToken";
+
+    public static final String CSRF_REJECT_LOG_MESSAGE = "Missing header or invalid Header value for CSRF Vulnerability Protection";
+    public static final String CSRF_REJECT_MSG_DESC = "CSRF token invalid or missing; refresh the page or re-login.";
 
     private static final boolean IS_CSRF_ENABLED = PropertiesUtil.getBooleanProperty("ranger.rest-csrf.enabled", true);
 
@@ -128,9 +133,9 @@ public class RangerCSRFPreventionFilter implements Filter {
         if ((spnegoEnabled && trustedProxyEnabled) || clientCsrfToken != null && clientCsrfToken.equals(actualCsrfToken) || !isBrowser(httpInteraction.getHeader(HEADER_USER_AGENT)) || methodsToIgnore.contains(httpInteraction.getMethod())) {
             httpInteraction.proceed();
         } else {
-            LOG.error("Missing header or invalid Header value for CSRF Vulnerability Protection");
+            LOG.error(CSRF_REJECT_LOG_MESSAGE);
 
-            httpInteraction.sendError(HttpServletResponse.SC_BAD_REQUEST, "Missing header or invalid Header value for CSRF Vulnerability Protection");
+            httpInteraction.sendCsrfRejected();
         }
     }
 
@@ -190,11 +195,9 @@ public class RangerCSRFPreventionFilter implements Filter {
          * Called by the filter after it decides that the request is a potential
          * CSRF attack and therefore must be rejected.
          *
-         * @param code status code to send
-         * @param message response message
          * @throws IOException if there is an I/O error
          */
-        void sendError(int code, String message) throws IOException;
+        void sendCsrfRejected() throws IOException;
     }
 
     private static final class ServletFilterHttpInteraction implements HttpInteraction {
@@ -231,8 +234,16 @@ public class RangerCSRFPreventionFilter implements Filter {
         }
 
         @Override
-        public void sendError(int code, String message) throws IOException {
-            httpResponse.sendError(code, message);
+        public void sendCsrfRejected() throws IOException {
+            VXResponse vxResponse = new VXResponse();
+
+            vxResponse.setStatusCode(VXResponse.STATUS_ERROR);
+            vxResponse.setMsgDesc(CSRF_REJECT_MSG_DESC);
+
+            httpResponse.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            httpResponse.setContentType("application/json;charset=UTF-8");
+            httpResponse.setCharacterEncoding("UTF-8");
+            httpResponse.getWriter().write(JsonUtilsV2.objToJson(vxResponse));
         }
 
         public HttpSession getSession() {
