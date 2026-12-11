@@ -12,6 +12,8 @@
       "description": "Realm Identifier",
       "parent":      "",
       "level":       10,
+      "matcher":     "org.apache.ranger.plugin.resourcematcher.RangerDefaultResourceMatcher",
+      "matcherOptions": { "wildCard": true, "ignoreCase": false },
       "isValidLeaf": true,
       "accessTypeRestrictions": [
         "service-access-manage",
@@ -28,6 +30,8 @@
       "description": "Catalog",
       "parent":      "root",
       "level":       20,
+      "matcher":     "org.apache.ranger.plugin.resourcematcher.RangerDefaultResourceMatcher",
+      "matcherOptions": { "wildCard": true, "ignoreCase": false },
       "isValidLeaf": true,
       "accessTypeRestrictions": [
         "catalog-drop",
@@ -47,6 +51,8 @@
       "description": "Principal",
       "parent":      "root",
       "level":       20,
+      "matcher":     "org.apache.ranger.plugin.resourcematcher.RangerDefaultResourceMatcher",
+      "matcherOptions": { "wildCard": true, "ignoreCase": false },
       "isValidLeaf": true,
       "accessTypeRestrictions": [
         "principal-drop",
@@ -64,6 +70,8 @@
       "description": "Namespace",
       "parent":      "catalog",
       "level":       30,
+      "matcher":     "org.apache.ranger.plugin.resourcematcher.RangerDefaultResourceMatcher",
+      "matcherOptions": { "wildCard": true, "ignoreCase": false },
       "isValidLeaf": true,
       "accessTypeRestrictions": [
         "namespace-create",
@@ -89,6 +97,8 @@
       "description": "Table",
       "parent":      "namespace",
       "level":       40,
+      "matcher":     "org.apache.ranger.plugin.resourcematcher.RangerDefaultResourceMatcher",
+      "matcherOptions": { "wildCard": true, "ignoreCase": false },
       "isValidLeaf": true,
       "accessTypeRestrictions": [
         "table-drop",
@@ -130,6 +140,8 @@
       "description": "Policy",
       "parent":      "namespace",
       "level":       40,
+      "matcher":     "org.apache.ranger.plugin.resourcematcher.RangerDefaultResourceMatcher",
+      "matcherOptions": { "wildCard": true, "ignoreCase": false },
       "isValidLeaf": true,
       "accessTypeRestrictions": [
         "policy-read",
