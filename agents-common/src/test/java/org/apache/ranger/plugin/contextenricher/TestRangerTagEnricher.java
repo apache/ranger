@@ -33,6 +33,7 @@ import org.apache.ranger.plugin.model.RangerServiceDef.RangerResourceDef;
 import org.apache.ranger.plugin.model.RangerServiceResource;
 import org.apache.ranger.plugin.model.RangerTag;
 import org.apache.ranger.plugin.model.RangerTagDef;
+import org.apache.ranger.plugin.policyengine.RangerAccessRequest;
 import org.apache.ranger.plugin.policyengine.RangerAccessRequestImpl;
 import org.apache.ranger.plugin.policyengine.RangerAccessResource;
 import org.apache.ranger.plugin.policyengine.RangerAccessResourceImpl;
@@ -156,6 +157,10 @@ class TestRangerTagEnricher {
 
         for (TestData test : testCase.tests) {
             RangerAccessRequestImpl request = new RangerAccessRequestImpl(test.resource, test.accessType, "testUser", null, null);
+
+            if (test.resourceMatchingScope != null) {
+                request.setResourceMatchingScope(RangerAccessRequest.ResourceMatchingScope.valueOf(test.resourceMatchingScope));
+            }
 
             ((RangerMutableResource) request.getResource()).setServiceDef(testCase.serviceDef);
             tagEnricher.enrich(request);
@@ -721,6 +726,7 @@ class TestRangerTagEnricher {
             public String               name;
             public RangerAccessResource resource;
             public String               accessType;
+            public String               resourceMatchingScope;
             public List<RangerTag>      result;
         }
     }
