@@ -281,6 +281,7 @@ public class UserGroupSyncConfig  {
 	public static final String UGSYNC_SERVER_HA_ENABLED_PARAM = "ranger-ugsync.server.ha.enabled";
 	public static final String UGSYNC_SYNC_SOURCE_VALIDATION_ENABLED = "ranger.usersync.syncsource.validation.enabled";
 	private static final boolean DEFAULT_UGSYNC_SYNC_SOURCE_VALIDATION_ENABLED = true;
+	private static final String UGSYNC_UNIX_AUTH_ENABLED = "ranger.usersync.unix.auth.enabled";
 
     private Properties prop = new Properties();
 	private Configuration userGroupConfig = null;
@@ -479,6 +480,14 @@ public class UserGroupSyncConfig  {
 			}
 		}
 		return  prop.getProperty(SSL_TRUSTSTORE_PATH_PASSWORD_PARAM);
+	}
+
+	public boolean getUserSyncUnixAuth() {
+		boolean enableUnixAuth = false;
+		if (prop.containsKey(UGSYNC_UNIX_AUTH_ENABLED)) {
+			enableUnixAuth = Boolean.parseBoolean(prop.getProperty(UGSYNC_UNIX_AUTH_ENABLED));
+		}
+		return enableUnixAuth;
 	}
 
 	public long getUpdateMillisMin() {
