@@ -17,7 +17,38 @@
 
 package org.apache.hadoop.crypto.key;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.microsoft.azure.keyvault.KeyVaultClient;
+import com.sun.org.apache.xml.internal.security.utils.Base64;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.crypto.key.KeyProvider.Metadata;
+import org.apache.hadoop.crypto.key.RangerKeyStoreProvider.KeyMetadata;
+import org.apache.hadoop.crypto.key.common.KeyEncryptor;
+import org.apache.hadoop.crypto.key.common.KeySpecStrategy;
+import org.apache.hadoop.crypto.key.common.RangerCipherSuite;
+import org.apache.hadoop.crypto.key.common.RangerCryptoKDFSuite;
+import org.apache.hadoop.crypto.key.common.RangerKMSCryptoConfigApi;
+import org.apache.hadoop.crypto.key.common.RangerKMSCryptoManager;
+import org.apache.hadoop.crypto.key.common.RangerKMSKeyCryptoAPI;
+import org.apache.hadoop.crypto.key.common.SaltGenerationStrategy;
+import org.apache.hadoop.crypto.key.common.SupportedCipherSuite;
+import org.apache.hadoop.crypto.key.common.SupportedPBECryptoKDFSuite;
+import org.apache.ranger.entity.XXRangerKeyStore;
+import org.apache.ranger.kms.dao.DaoManager;
+import org.apache.ranger.kms.dao.RangerKMSDao;
+import org.apache.ranger.plugin.util.JsonUtilsV2;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import javax.crypto.IllegalBlockSizeException;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SealedObject;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import javax.persistence.EntityManager;
+import javax.xml.bind.DatatypeConverter;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -35,7 +66,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.security.AlgorithmParameters;
 import java.security.DigestInputStream;
 import java.security.DigestOutputStream;
 import java.security.Key;
@@ -44,42 +74,24 @@ import java.security.KeyStoreException;
 import java.security.KeyStoreSpi;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.security.UnrecoverableKeyException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.crypto.Cipher;
-import javax.crypto.IllegalBlockSizeException;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SealedObject;
-import javax.crypto.SecretKey;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
-import javax.crypto.spec.PBEParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
-import javax.xml.bind.DatatypeConverter;
-import org.apache.hadoop.conf.Configuration;
-import org.apache.commons.lang3.StringUtils;
-import org.apache.hadoop.crypto.key.KeyProvider.Metadata;
-import org.apache.hadoop.crypto.key.RangerKeyStoreProvider.KeyMetadata;
-import org.apache.ranger.entity.XXRangerKeyStore;
-import org.apache.ranger.kms.dao.DaoManager;
-import org.apache.ranger.kms.dao.RangerKMSDao;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.core.type.TypeReference;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * This class provides the Database store implementation.
@@ -94,17 +106,27 @@ public class RangerKeyStore extends KeyStoreSpi {
     private static final String  AZURE_KEYVAULT_ENABLED  = "ranger.kms.azurekeyvault.enabled";
     private static final String  METADATA_FIELDNAME      = "metadata";
     private static final int     NUMBER_OF_BITS_PER_BYTE = 8;
-    private static final String  SECRET_KEY_HASH_WORD    = "Apache Ranger";
+    private static final String SECRET_KEY_HASH_WORD     = "Apache Ranger";
+    public  static final String KEY_CRYPTO_ALGO_NAME     = "keyCryptoAlgoName";
 
     private final    RangerKMSDao        kmsDao;
-    private final    RangerKMSMKI        masterKeyProvider;
-    private final    boolean             keyVaultEnabled;
-    private volatile Map<String, Object> keyEntries   = new ConcurrentHashMap<>();
+    private          RangerKMSMKI        masterKeyProvider;
+    private          boolean             keyVaultEnabled;
     private final    Map<String, Object> deltaEntries = new ConcurrentHashMap<>();
+    private volatile Map<String, Object> keyEntries   = new ConcurrentHashMap<>();
 
+    private RangerKMSCryptoConfigApi cryptoConfigManager;
+    private RangerKMSKeyCryptoAPI    kmsKeyCryptoAPI;
 
-    public RangerKeyStore(DaoManager daoManager) {
-        this(daoManager, false, null);
+    public  static final String  KEY_ENCR_ALGO_NAME             = "keyEncrAlgoName";
+    public  static final String  KEY_ENCR_CIPHER_ALGO_NAME      = "keyEncrCipherAlgoName";
+    private static final String  LEGACY_DEFAULT_CRYPTO_KDF_ALGO = SupportedPBECryptoKDFSuite.PBEWITHMD5ANDTRIPLEDES.getKeyDerivationAlgoName();
+    private static final int     LEGACY_DEFAULT_ITERATION_COUNT = 20;
+
+    public RangerKeyStore(DaoManager daoManager, RangerKMSCryptoConfigManager kmsCryptoConfigManager) {
+        this.kmsDao                = daoManager != null ? daoManager.getRangerKMSDao() : null;
+        this.cryptoConfigManager   = new RangerKeyStoreCryptoConfigManager(kmsCryptoConfigManager);
+        this.kmsKeyCryptoAPI       = new RangerKMSCryptoManager(this.cryptoConfigManager);
     }
 
     public RangerKeyStore(DaoManager daoManager, Configuration conf, KeyVaultClient kvClient) {
@@ -121,9 +143,7 @@ public class RangerKeyStore extends KeyStoreSpi {
 
     @Override
     public Key engineGetKey(String alias, char[] password) throws NoSuchAlgorithmException, UnrecoverableKeyException {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineGetKey({})", alias);
-        }
+        logger.debug("==> engineGetKey({})", alias);
 
         alias = convertAlias(alias);
 
@@ -133,29 +153,291 @@ public class RangerKeyStore extends KeyStoreSpi {
 
         if (entry instanceof SecretKeyEntry) {
             try {
-                ret = unsealKey(((SecretKeyEntry) entry).sealedKey, password);
+                ret = unsealKey((SecretKeyEntry) entry, password, alias);
             } catch (Exception e) {
                 logger.error("engineGetKey({}) error", alias, e);
             }
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineGetKey({}): ret={}", alias, ret);
-        }
+        logger.debug("<== engineGetKey({}): ret={}", alias, ret);
 
         return ret;
     }
 
-    public byte[] engineGetDecryptedZoneKeyByte(String alias) throws Exception {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineGetDecryptedZoneKeyByte({})", alias);
-        }
+    @Override
+    public Certificate[] engineGetCertificateChain(String alias) {
+        return null;
+    }
+
+    @Override
+    public Certificate engineGetCertificate(String alias) {
+        return null;
+    }
+
+    @Override
+    public Date engineGetCreationDate(String alias) {
+        logger.debug("==> engineGetCreationDate({})", alias);
 
         alias = convertAlias(alias);
 
         Object entry = keyEntries.get(alias);
+        Date   ret   = null;
 
-        byte[] ret = null;
+        if (entry != null) {
+            KeyEntry keyEntry = (KeyEntry) entry;
+
+            if (keyEntry.date != null) {
+                ret = new Date(keyEntry.date.getTime());
+            }
+        }
+
+        logger.debug("<== engineGetCreationDate({}): ret={}", alias, ret);
+
+        return ret;
+    }
+
+    @Override
+    public void engineSetKeyEntry(String alias, Key key, char[] password, Certificate[] chain) {
+    }
+
+    @Override
+    public void engineSetKeyEntry(String arg0, byte[] arg1, Certificate[] arg2) {
+    }
+
+    @Override
+    public void engineSetCertificateEntry(String alias, Certificate cert) {
+    }
+
+    @Override
+    public void engineDeleteEntry(String alias) throws KeyStoreException {
+        logger.debug("==> engineDeleteEntry({})", alias);
+
+        alias = convertAlias(alias);
+
+        dbOperationDelete(alias);
+
+        keyEntries.remove(alias);
+        deltaEntries.remove(alias);
+
+        logger.debug("<== engineDeleteEntry({})", alias);
+    }
+
+    @Override
+    public Enumeration<String> engineAliases() {
+        return Collections.enumeration(new HashSet<>(keyEntries.keySet()));
+    }
+
+    @Override
+    public boolean engineContainsAlias(String alias) {
+        alias = convertAlias(alias);
+
+        boolean ret = keyEntries.containsKey(alias);
+
+        logger.debug("<== engineContainsAlias({}): ret={}", alias, ret);
+
+        return ret;
+    }
+
+    @Override
+    public int engineSize() {
+        int ret = keyEntries.size();
+
+        logger.debug("<== engineSize(): ret={}", ret);
+
+        return ret;
+    }
+
+    @Override
+    public boolean engineIsKeyEntry(String alias) {
+        return false;
+    }
+
+    @Override
+    public boolean engineIsCertificateEntry(String alias) {
+        return false;
+    }
+
+    @Override
+    public String engineGetCertificateAlias(Certificate cert) {
+        return null;
+    }
+
+    @Override
+    public void engineStore(OutputStream stream, char[] password) throws IOException, NoSuchAlgorithmException, CertificateException {
+        logger.debug("==> engineStore()");
+
+        if (keyVaultEnabled) {
+            for (Entry<String, Object> entry : deltaEntries.entrySet()) {
+                Long               creationDate     = ((SecretKeyByteEntry) entry.getValue()).date.getTime();
+                SecretKeyByteEntry secretSecureKey  = (SecretKeyByteEntry) entry.getValue();
+                XXRangerKeyStore   xxRangerKeyStore = mapObjectToEntity(entry.getKey(), creationDate, secretSecureKey.key,
+                        secretSecureKey.cipherField, secretSecureKey.bitLength, secretSecureKey.description, secretSecureKey.version,
+                        secretSecureKey.attributes);
+
+                dbOperationStore(xxRangerKeyStore);
+            }
+        } else {
+            List<XXRangerKeyStore> keyStores = prepareRangerKeyStores(deltaEntries, password);
+
+            keyStores.forEach(this::dbOperationStore);
+        }
+
+        deltaEntries.clear();
+
+        logger.debug("<== engineStore()");
+    }
+
+    private List<XXRangerKeyStore> prepareRangerKeyStores(Map<String, Object> keyStoreEntries, char[] password) throws IOException, NoSuchAlgorithmException {
+        // password is mandatory when storing
+        if (password == null) {
+            throw new IllegalArgumentException("Ranger Master Key can't be null");
+        }
+
+        MessageDigest md    = getKeyedMessageDigest(password);
+        byte[]       digest = md.digest();
+
+        SecretKeyEntry secretKey;
+
+        List<XXRangerKeyStore> keyStores = new ArrayList<>(keyStoreEntries.size());
+
+        for (Entry<String, Object> entry : keyStoreEntries.entrySet()) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+
+            secretKey = (SecretKeyEntry) entry.getValue();
+            boolean isIntegritySupported = SupportedCipherSuite.convert(fetchEncryptionDetails(secretKey.attributes).getKeyCipherName()).isDataIntegrityCheckSupported();
+
+            OutputStream outputStream = isIntegritySupported ? baos : new DigestOutputStream(baos, md);
+
+            try (DataOutputStream dos = new DataOutputStream(outputStream);
+                    ObjectOutputStream oos = new ObjectOutputStream(dos)) {
+                oos.writeObject(secretKey.sealedKey);
+
+                if (!isIntegritySupported) {
+                    dos.write(digest);
+                }
+
+                dos.flush();
+
+                Long             creationDate     = secretKey.date.getTime();
+                XXRangerKeyStore xxRangerKeyStore = mapObjectToEntity(entry.getKey(), creationDate, baos.toByteArray(), secretKey.cipherField, secretKey.bitLength, secretKey.description, secretKey.version, secretKey.attributes);
+                keyStores.add(xxRangerKeyStore);
+            }
+        }
+
+        return keyStores;
+    }
+
+    @Override
+    public void engineLoad(InputStream stream, char[] password) throws IOException, NoSuchAlgorithmException, CertificateException {
+        logger.debug("==> engineLoad()");
+
+        List<XXRangerKeyStore> rangerKeyDetails = dbOperationLoad();
+
+        if (rangerKeyDetails == null || rangerKeyDetails.size() < 1) {
+            logger.debug("RangerKeyStore might be null or key is not present in the database.");
+
+            return;
+        }
+
+        Map<String, Object> keyEntries = new ConcurrentHashMap<>();
+
+        if (keyVaultEnabled) {
+            for (XXRangerKeyStore rangerKey : rangerKeyDetails) {
+                String encodedStr  = rangerKey.getEncoded();
+                byte[] encodedByte = DatatypeConverter.parseBase64Binary(encodedStr);
+                String alias       = rangerKey.getAlias();
+
+                SecretKeyByteEntry entry = new SecretKeyByteEntry(new Date(rangerKey.getCreatedDate()), encodedByte,
+                        rangerKey.getCipher(), rangerKey.getBitLength(),
+                        rangerKey.getDescription(), rangerKey.getVersion(),
+                        rangerKey.getAttributes());
+
+                logger.debug("engineLoad(): loaded key {}", rangerKey.getAlias());
+
+                keyEntries.put(alias, entry);
+            }
+        } else {
+            MessageDigest md = null;
+
+            if (password != null) {
+                md = getKeyedMessageDigest(password);
+            }
+
+            byte[] computed = {};
+
+            if (md != null) {
+                computed = md.digest();
+            }
+
+            for (XXRangerKeyStore rangerKey : rangerKeyDetails) {
+                String encoded = rangerKey.getEncoded();
+                byte[] data    = DatatypeConverter.parseBase64Binary(encoded);
+
+                if (data != null && data.length > 0) {
+                    stream = new ByteArrayInputStream(data);
+                } else {
+                    logger.error("No Key found for alias {}", rangerKey.getAlias());
+                }
+
+                boolean isIntegritySupported = SupportedCipherSuite.convert(fetchEncryptionDetails(rangerKey.getAttributes()).getKeyCipherName()).isDataIntegrityCheckSupported();
+
+                SealedObject sealedKey;
+                InputStream inputStream = stream;
+
+                if (!isIntegritySupported) {
+                    if (computed != null) {
+                        int counter = 0;
+
+                        for (int i = computed.length - 1; i >= 0; i--) {
+                            if (data == null || computed[i] != data[data.length - (1 + counter)]) {
+                                Throwable t = new UnrecoverableKeyException("Password verification failed");
+
+                                logger.error("Keystore was tampered with, or password was incorrect.", t);
+
+                                throw new IOException("Keystore was tampered with, or password was incorrect", t);
+                            } else {
+                                counter++;
+                            }
+                        }
+                    }
+
+                    if (password != null) {
+                        inputStream = new DigestInputStream(stream, md);
+                    }
+                }
+
+                try (DataInputStream dis = new DataInputStream(inputStream); ObjectInputStream ois = new ObjectInputStream(dis)) {
+                    sealedKey = (SealedObject) ois.readObject();
+                } catch (ClassNotFoundException cnfe) {
+                    logger.error("ClassNotFoundException", cnfe);
+                    throw new IOException(cnfe.getMessage());
+                }
+
+                SecretKeyEntry entry = new SecretKeyEntry(new Date(rangerKey.getCreatedDate()), sealedKey, rangerKey.getCipher(),
+                        rangerKey.getBitLength(), rangerKey.getDescription(), rangerKey.getVersion(),
+                        rangerKey.getAttributes());
+
+                logger.debug("engineLoad(): loaded key {}", rangerKey.getAlias());
+
+                // Add the entry to the list
+                keyEntries.put(rangerKey.getAlias(), entry);
+            }
+        }
+
+        logger.debug("engineLoad(): loaded {} keys", keyEntries.size());
+
+        this.keyEntries = keyEntries;
+
+        logger.debug("engineLoad(): keyEntries switched with {} keys", keyEntries.size());
+    }
+
+    public byte[] engineGetDecryptedZoneKeyByte(String alias) throws Exception {
+        logger.debug("==> engineGetDecryptedZoneKeyByte({})", alias);
+
+        alias = convertAlias(alias);
+
+        Object entry = keyEntries.get(alias);
+        byte[] ret   = null;
 
         try {
             if (entry instanceof SecretKeyByteEntry) {
@@ -167,39 +449,30 @@ public class RangerKeyStore extends KeyStoreSpi {
             throw new Exception("Error while decrypting zone key. Name : " + alias + " Error : " + ex);
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineGetDecryptedZoneKeyByte({}): ret={}", alias, ret);
-        }
+        logger.debug("<== engineGetDecryptedZoneKeyByte({}): ret={}", alias, ret);
 
         return ret;
     }
 
     public Key engineGetDecryptedZoneKey(String alias) throws Exception {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineGetDecryptedZoneKey({})", alias);
-        }
+        logger.debug("==> engineGetDecryptedZoneKey({})", alias);
 
         byte[]   decryptKeyByte = engineGetDecryptedZoneKeyByte(alias);
         Metadata metadata       = engineGetKeyMetadata(alias);
         Key      ret            = new KeyByteMetadata(metadata, decryptKeyByte);
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineGetDecryptedZoneKey({}): ret={}", alias, ret);
-        }
+        logger.debug("<== engineGetDecryptedZoneKey({}): ret={}", alias, ret);
 
         return ret;
     }
 
     public Metadata engineGetKeyMetadata(String alias) {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineGetKeyMetadata({})", alias);
-        }
+        logger.debug("==> engineGetKeyMetadata({})", alias);
 
         alias = convertAlias(alias);
 
-        Object entry = keyEntries.get(alias);
-
-        Metadata ret = null;
+        Object   entry = keyEntries.get(alias);
+        Metadata ret   = null;
 
         if (entry instanceof SecretKeyByteEntry) {
             SecretKeyByteEntry  key           = (SecretKeyByteEntry) entry;
@@ -212,20 +485,16 @@ public class RangerKeyStore extends KeyStoreSpi {
                 logger.error("engineGetKeyMetadata({}): invalid attribute string data", alias, e);
             }
 
-            ret = new Metadata(key.cipher_field, key.bit_length, key.description, attributesMap, key.date, key.version);
+            ret = new Metadata(key.cipherField, key.bitLength, key.description, attributesMap, key.date, key.version);
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineGetKeyMetadata({}): ret={}", alias, ret);
-        }
+        logger.debug("<== engineGetKeyMetadata({}): ret={}", alias, ret);
 
         return ret;
     }
 
     public void addSecureKeyByteEntry(String alias, Key key, String cipher, int bitLength, String description, int version, String attributes) throws KeyStoreException {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> addSecureKeyByteEntry({})", alias);
-        }
+        logger.debug("==> addSecureKeyByteEntry({})", alias);
 
         SecretKeyByteEntry entry;
 
@@ -242,166 +511,38 @@ public class RangerKeyStore extends KeyStoreSpi {
         deltaEntries.put(alias, entry);
         keyEntries.put(alias, entry);
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== addSecureKeyByteEntry({})", alias);
-        }
-    }
-
-    @Override
-    public Date engineGetCreationDate(String alias) {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineGetCreationDate({})", alias);
-        }
-
-        alias = convertAlias(alias);
-
-        Object entry = keyEntries.get(alias);
-        Date   ret   = null;
-
-        if (entry != null) {
-            KeyEntry keyEntry = (KeyEntry) entry;
-
-            if (keyEntry.date != null) {
-                ret = new Date(keyEntry.date.getTime());
-            }
-        }
-
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineGetCreationDate({}): ret={}", alias, ret);
-        }
-
-        return ret;
+        logger.debug("<== addSecureKeyByteEntry({})", alias);
     }
 
     public void addKeyEntry(String alias, Key key, char[] password, String cipher, int bitLength, String description, int version, String attributes) throws KeyStoreException {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> addKeyEntry({})", alias);
-        }
+        logger.debug("==> addKeyEntry({})", alias);
 
-        SecretKeyEntry entry;
-
-        try {
-            entry = new SecretKeyEntry(sealKey(key, password), cipher, bitLength, description, version, attributes);
-        } catch (Exception e) {
-            logger.error("addKeyEntry({}) error", alias, e);
-
-            throw new KeyStoreException(e.getMessage());
-        }
+        SecretKeyEntry entry = prepareKeyEntry(alias, key, password, cipher, bitLength, description, version, attributes);
 
         alias = convertAlias(alias);
 
         deltaEntries.put(alias, entry);
         keyEntries.put(alias, entry);
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== addKeyEntry({})", alias);
-        }
+        logger.debug("<== addKeyEntry({})", alias);
     }
 
-    @Override
-    public void engineDeleteEntry(String alias) throws KeyStoreException {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineDeleteEntry({})", alias);
+    private SecretKeyEntry prepareKeyEntry(String alias, Key key, char[] password, String cipher, int bitLength, String description, int version, String attributes) throws KeyStoreException {
+        SecretKeyEntry entry;
+
+        try {
+            attributes = addEncrDetailsInKeyAttrib(attributes);
+            entry      = new SecretKeyEntry(sealKey(key, password, alias), cipher, bitLength, description, version, attributes);
+        } catch (Exception e) {
+            logger.error("addKeyEntry({}) error", alias, e);
+            throw new KeyStoreException(e.getMessage());
         }
 
-        alias = convertAlias(alias);
-
-        dbOperationDelete(alias);
-
-        keyEntries.remove(alias);
-        deltaEntries.remove(alias);
-
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineDeleteEntry({})", alias);
-        }
-    }
-
-    @Override
-    public Enumeration<String> engineAliases() {
-        return Collections.enumeration(new HashSet<>(keyEntries.keySet()));
-    }
-
-    @Override
-    public boolean engineContainsAlias(String alias) {
-        alias = convertAlias(alias);
-
-        boolean ret = keyEntries.containsKey(alias);
-
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineContainsAlias({}): ret={}", alias, ret);
-        }
-
-        return ret;
-    }
-
-    @Override
-    public int engineSize() {
-        int ret = keyEntries.size();
-
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineSize(): ret={}", ret);
-        }
-
-        return ret;
-    }
-
-    @Override
-    public void engineStore(OutputStream stream, char[] password) throws IOException, NoSuchAlgorithmException, CertificateException {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineStore()");
-        }
-
-        if (keyVaultEnabled) {
-            for (Entry<String, Object> entry : deltaEntries.entrySet()) {
-                Long               creationDate     = ((SecretKeyByteEntry) entry.getValue()).date.getTime();
-                SecretKeyByteEntry secretSecureKey  = (SecretKeyByteEntry) entry.getValue();
-                XXRangerKeyStore   xxRangerKeyStore = mapObjectToEntity(entry.getKey(), creationDate, secretSecureKey.key,
-                                                                        secretSecureKey.cipher_field, secretSecureKey.bit_length,
-                                                                        secretSecureKey.description, secretSecureKey.version,
-                                                                        secretSecureKey.attributes);
-                dbOperationStore(xxRangerKeyStore);
-            }
-        } else {
-            // password is mandatory when storing
-            if (password == null) {
-                throw new IllegalArgumentException("Ranger Master Key can't be null");
-            }
-
-            MessageDigest md       = getKeyedMessageDigest(password);
-            byte          digest[] = md.digest();
-
-            for (Entry<String, Object> entry : deltaEntries.entrySet()) {
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-
-                try (DataOutputStream   dos = new DataOutputStream(new DigestOutputStream(baos, md));
-                     ObjectOutputStream oos = new ObjectOutputStream(dos)) {
-                    oos.writeObject(((SecretKeyEntry) entry.getValue()).sealedKey);
-
-                    dos.write(digest);
-                    dos.flush();
-
-                    Long             creationDate     = ((SecretKeyEntry) entry.getValue()).date.getTime();
-                    SecretKeyEntry   secretKey        = (SecretKeyEntry) entry.getValue();
-                    XXRangerKeyStore xxRangerKeyStore = mapObjectToEntity(entry.getKey(), creationDate, baos.toByteArray(),
-                                                                          secretKey.cipher_field, secretKey.bit_length,
-                                                                          secretKey.description, secretKey.version,
-                                                                          secretKey.attributes);
-                    dbOperationStore(xxRangerKeyStore);
-                }
-            }
-        }
-
-        deltaEntries.clear();
-
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineStore()");
-        }
+        return entry;
     }
 
     public void dbOperationStore(XXRangerKeyStore rangerKeyStore) {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> dbOperationStore({})", rangerKeyStore.getAlias());
-        }
+        logger.debug("==> dbOperationStore({})", rangerKeyStore.getAlias());
 
         try {
             if (kmsDao != null) {
@@ -426,159 +567,54 @@ public class RangerKeyStore extends KeyStoreSpi {
             throw new RuntimeException("Error while storing object in the DB.", e);
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== dbOperationStore({})", rangerKeyStore.getAlias());
-        }
+        logger.debug("<== dbOperationStore({})", rangerKeyStore.getAlias());
     }
 
-    @Override
-    public void engineLoad(InputStream stream, char[] password) throws IOException, NoSuchAlgorithmException, CertificateException {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineLoad()");
-        }
+    public void dbOperationBulkUpdate(List<XXRangerKeyStore> rangerKeyStores) throws Exception {
+        logger.debug("==> Transactional dbOperationBulkUpdate, keyCount {}", rangerKeyStores.size());
 
-        List<XXRangerKeyStore> rangerKeyDetails = dbOperationLoad();
+        EntityManager entityManager = null;
+        boolean       trxBegan      = false;
+        boolean       isOpSuccessful = false;
 
-        if (rangerKeyDetails == null || rangerKeyDetails.size() < 1) {
-            if (logger.isDebugEnabled()) {
-                logger.debug("RangerKeyStore might be null or key is not present in the database.");
+        XXRangerKeyStore keyStore = null;
+        try {
+            if (kmsDao != null) {
+                entityManager = kmsDao.getEntityManager();
+                trxBegan      = kmsDao.beginTransaction();
+
+                for (XXRangerKeyStore currentKeyStore : rangerKeyStores) {
+                    XXRangerKeyStore xxRangerKeyStore = kmsDao.findByAlias(currentKeyStore.getAlias());
+                    mapToEntityBean(currentKeyStore, xxRangerKeyStore);
+                    keyStore = xxRangerKeyStore;
+                    entityManager.merge(keyStore);
+                }
+
+                isOpSuccessful = true;
             }
-
-            return;
-        }
-
-        Map<String, Object> keyEntries = new ConcurrentHashMap<>();
-
-        if (keyVaultEnabled) {
-            for (XXRangerKeyStore rangerKey : rangerKeyDetails) {
-                String             encodedStr  = rangerKey.getEncoded();
-                byte[]             encodedByte = DatatypeConverter.parseBase64Binary(encodedStr);
-                String             alias       = rangerKey.getAlias();
-                SecretKeyByteEntry entry       = new SecretKeyByteEntry(new Date(rangerKey.getCreatedDate()), encodedByte,
-                                                                        rangerKey.getCipher(), rangerKey.getBitLength(),
-                                                                        rangerKey.getDescription(), rangerKey.getVersion(),
-                                                                        rangerKey.getAttributes());
-
-                logger.debug("engineLoad(): loaded key {}", rangerKey.getAlias());
-
-                keyEntries.put(alias, entry);
-            }
-        } else {
-            MessageDigest md = null;
-
-            if (password != null) {
-                md = getKeyedMessageDigest(password);
-            }
-
-            byte computed[] = {};
-
-            if (md != null) {
-                computed = md.digest();
-            }
-
-            for (XXRangerKeyStore rangerKey : rangerKeyDetails) {
-                String encoded = rangerKey.getEncoded();
-                byte[] data    = DatatypeConverter.parseBase64Binary(encoded);
-
-                if (data != null && data.length > 0) {
-                    stream = new ByteArrayInputStream(data);
+        } catch (Exception e) {
+            logger.error("Error updating keys. Failed keyAlias {}", keyStore.getAlias(), e);
+            throw e;
+        } finally {
+            if (trxBegan) {
+                if (isOpSuccessful) {
+                    kmsDao.commitTransaction();
+                    logger.debug("Transaction committed for dbOperationBulkUpdate .");
                 } else {
-                    logger.error("No Key found for alias {}", rangerKey.getAlias());
+                    kmsDao.rollbackTransaction();
+                    logger.info("Transaction rolledback for dbOperationBulkUpdate.");
                 }
-
-                if (computed != null) {
-                    int counter = 0;
-
-                    for (int i = computed.length - 1; i >= 0; i--) {
-                        if (computed[i] != data[data.length - (1 + counter)]) {
-                            Throwable t = new UnrecoverableKeyException("Password verification failed");
-
-                            logger.error("Keystore was tampered with, or password was incorrect.", t);
-
-                            throw new IOException("Keystore was tampered with, or password was incorrect", t);
-                        } else {
-                            counter++;
-                        }
-                    }
-                }
-
-                SealedObject sealedKey;
-
-                // read the (entry creation) date
-                // read the sealed key
-                try (DataInputStream dis = password != null ? new DataInputStream(new DigestInputStream(stream, md)) : new DataInputStream(stream);
-                     ObjectInputStream ois = new ObjectInputStream(dis)) {
-                    sealedKey = (SealedObject) ois.readObject();
-                } catch (ClassNotFoundException cnfe) {
-                    throw new IOException(cnfe.getMessage());
-                }
-
-                SecretKeyEntry entry = new SecretKeyEntry(new Date(rangerKey.getCreatedDate()), sealedKey, rangerKey.getCipher(),
-                                                          rangerKey.getBitLength(), rangerKey.getDescription(), rangerKey.getVersion(),
-                                                          rangerKey.getAttributes());
-
-                logger.debug("engineLoad(): loaded key {}", rangerKey.getAlias());
-
-                // Add the entry to the list
-                keyEntries.put(rangerKey.getAlias(), entry);
             }
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("engineLoad(): loaded {} keys", keyEntries.size());
-        }
-
-        this.keyEntries = keyEntries;
-
-        if (logger.isDebugEnabled()) {
-            logger.debug("engineLoad(): keyEntries switched with {} keys", keyEntries.size());
-        }
-    }
-
-    @Override
-    public void engineSetKeyEntry(String arg0, byte[] arg1, Certificate[] arg2) {
-    }
-
-    @Override
-    public Certificate engineGetCertificate(String alias) {
-        return null;
-    }
-
-    @Override
-    public String engineGetCertificateAlias(Certificate cert) {
-        return null;
-    }
-
-    @Override
-    public Certificate[] engineGetCertificateChain(String alias) {
-        return null;
-    }
-
-    @Override
-    public boolean engineIsCertificateEntry(String alias) {
-        return false;
-    }
-
-    @Override
-    public boolean engineIsKeyEntry(String alias) {
-        return false;
-    }
-
-    @Override
-    public void engineSetCertificateEntry(String alias, Certificate cert) {
-    }
-
-    @Override
-    public void engineSetKeyEntry(String alias, Key key, char[] password, Certificate[] chain) {
+        logger.debug("<== dbOperationBulkUpdate()");
     }
 
     //
     // The method is created to support JKS migration (from hadoop-common KMS keystore to RangerKMS keystore)
     //
     public void engineLoadKeyStoreFile(InputStream stream, char[] storePass, char[] keyPass, char[] masterKey, String fileFormat) throws IOException {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineLoadKeyStoreFile()");
-        }
+        logger.debug("==> engineLoadKeyStoreFile()");
 
         if (keyVaultEnabled) {
             try {
@@ -588,27 +624,27 @@ public class RangerKeyStore extends KeyStoreSpi {
 
                 deltaEntries.clear();
 
-                for (Enumeration<String> name = ks.aliases(); name.hasMoreElements();) {
+                for (Enumeration<String> name = ks.aliases(); name.hasMoreElements(); ) {
                     final String    alias       = name.nextElement();
                     final String[]  aliasSplits = alias.split("@");
                     Key             k           = ks.getKey(alias, keyPass);
-                    final String    cipher_field;
-                    final int       bit_length;
+                    final String    cipherField;
+                    final int       bitLength;
                     final int       version;
                     final SecretKey secretKey;
 
-
                     if (k instanceof JavaKeyStoreProvider.KeyMetadata) {
                         JavaKeyStoreProvider.KeyMetadata keyMetadata = (JavaKeyStoreProvider.KeyMetadata) k;
-                        Field                            f           = JavaKeyStoreProvider.KeyMetadata.class.getDeclaredField(METADATA_FIELDNAME);
+
+                        Field f = JavaKeyStoreProvider.KeyMetadata.class.getDeclaredField(METADATA_FIELDNAME);
 
                         f.setAccessible(true);
 
                         Metadata metadata = (Metadata) f.get(keyMetadata);
 
-                        bit_length   = metadata.getBitLength();
-                        cipher_field = metadata.getAlgorithm();
-                        version      = metadata.getVersions();
+                        bitLength   = metadata.getBitLength();
+                        cipherField = metadata.getAlgorithm();
+                        version     = metadata.getVersions();
 
                         Constructor<RangerKeyStoreProvider.KeyMetadata> constructor = RangerKeyStoreProvider.KeyMetadata.class.getDeclaredConstructor(Metadata.class);
 
@@ -620,9 +656,9 @@ public class RangerKeyStore extends KeyStoreSpi {
                     } else if (k instanceof KeyByteMetadata) {
                         Metadata metadata = ((KeyByteMetadata) k).metadata;
 
-                        cipher_field = metadata.getCipher();
-                        version      = metadata.getVersions();
-                        bit_length   = metadata.getBitLength();
+                        cipherField = metadata.getCipher();
+                        version     = metadata.getVersions();
+                        bitLength   = metadata.getBitLength();
 
                         if (k.getEncoded() != null && k.getEncoded().length > 0) {
                             secretKey = new SecretKeySpec(k.getEncoded(), getAlgorithm(metadata.getAlgorithm()));
@@ -638,9 +674,9 @@ public class RangerKeyStore extends KeyStoreSpi {
                     } else if (k instanceof KeyMetadata) {
                         Metadata metadata = ((KeyMetadata) k).metadata;
 
-                        bit_length   = metadata.getBitLength();
-                        cipher_field = metadata.getCipher();
-                        version      = metadata.getVersions();
+                        bitLength   = metadata.getBitLength();
+                        cipherField = metadata.getCipher();
+                        version     = metadata.getVersions();
 
                         if (k.getEncoded() != null && k.getEncoded().length > 0) {
                             secretKey = new SecretKeySpec(k.getEncoded(), getAlgorithm(metadata.getAlgorithm()));
@@ -654,8 +690,8 @@ public class RangerKeyStore extends KeyStoreSpi {
                             secretKey = new SecretKeySpec(keyByte, getAlgorithm(metadata.getCipher()));
                         }
                     } else {
-                        bit_length   = (k.getEncoded().length * NUMBER_OF_BITS_PER_BYTE);
-                        cipher_field = k.getAlgorithm();
+                        bitLength   = (k.getEncoded().length * NUMBER_OF_BITS_PER_BYTE);
+                        cipherField = k.getAlgorithm();
 
                         if (aliasSplits.length == 2) {
                             version = Integer.parseInt(aliasSplits[1]) + 1;
@@ -678,7 +714,7 @@ public class RangerKeyStore extends KeyStoreSpi {
                     byte[]             key         = masterKeyProvider.encryptZoneKey(secretKey);
                     Date               date        = ks.getCreationDate(alias);
                     String             description = k.getFormat() + " - " + ks.getType();
-                    SecretKeyByteEntry entry       = new SecretKeyByteEntry(date, key, cipher_field, bit_length, description, version, attributes);
+                    SecretKeyByteEntry entry       = new SecretKeyByteEntry(date, key, cipherField, bitLength, description, version, attributes);
 
                     deltaEntries.put(alias, entry);
                 }
@@ -695,25 +731,26 @@ public class RangerKeyStore extends KeyStoreSpi {
 
                 deltaEntries.clear();
 
-                for (Enumeration<String> name = ks.aliases(); name.hasMoreElements();) {
-                    String          alias       = name.nextElement();
-                    final String[]  aliasSplits = alias.split("@");
-                    Key             k           = ks.getKey(alias, keyPass);
-                    final String    cipher_field;
-                    final int       bit_length;
-                    final int       version;
+                for (Enumeration<String> name = ks.aliases(); name.hasMoreElements(); ) {
+                    String         alias       = name.nextElement();
+                    final String[] aliasSplits = alias.split("@");
+                    Key            k           = ks.getKey(alias, keyPass);
+                    final String   cipherField;
+                    final int      bitLength;
+                    final int      version;
 
                     if (k instanceof JavaKeyStoreProvider.KeyMetadata) {
                         JavaKeyStoreProvider.KeyMetadata keyMetadata = (JavaKeyStoreProvider.KeyMetadata) k;
-                        Field                            f           = JavaKeyStoreProvider.KeyMetadata.class.getDeclaredField(METADATA_FIELDNAME);
+
+                        Field f = JavaKeyStoreProvider.KeyMetadata.class.getDeclaredField(METADATA_FIELDNAME);
 
                         f.setAccessible(true);
 
                         Metadata metadata = (Metadata) f.get(keyMetadata);
 
-                        bit_length   = metadata.getBitLength();
-                        cipher_field = metadata.getAlgorithm();
-                        version      = metadata.getVersions();
+                        bitLength   = metadata.getBitLength();
+                        cipherField = metadata.getAlgorithm();
+                        version     = metadata.getVersions();
 
                         Constructor<RangerKeyStoreProvider.KeyMetadata> constructor = RangerKeyStoreProvider.KeyMetadata.class.getDeclaredConstructor(Metadata.class);
 
@@ -723,13 +760,13 @@ public class RangerKeyStore extends KeyStoreSpi {
                     } else if (k instanceof KeyMetadata) {
                         Metadata metadata = ((KeyMetadata) k).metadata;
 
-                        bit_length   = metadata.getBitLength();
-                        cipher_field = metadata.getCipher();
-                        version      = metadata.getVersions();
+                        bitLength   = metadata.getBitLength();
+                        cipherField = metadata.getCipher();
+                        version     = metadata.getVersions();
                     } else {
-                        bit_length   = (k.getEncoded().length * NUMBER_OF_BITS_PER_BYTE);
-                        cipher_field = k.getAlgorithm();
-                        version      = (aliasSplits.length == 2) ? (Integer.parseInt(aliasSplits[1]) + 1) : 1;
+                        bitLength   = (k.getEncoded().length * NUMBER_OF_BITS_PER_BYTE);
+                        cipherField = k.getAlgorithm();
+                        version     = (aliasSplits.length == 2) ? (Integer.parseInt(aliasSplits[1]) + 1) : 1;
                     }
 
                     String keyName = aliasSplits[0];
@@ -739,7 +776,7 @@ public class RangerKeyStore extends KeyStoreSpi {
                     SealedObject sealedKey;
 
                     try {
-                        Class<?>       c           = Class.forName("com.sun.crypto.provider.KeyProtector");
+                        Class<?>  c = Class.forName("com.sun.crypto.provider.KeyProtector");
                         Constructor<?> constructor = c.getDeclaredConstructor(char[].class);
 
                         constructor.setAccessible(true);
@@ -762,7 +799,7 @@ public class RangerKeyStore extends KeyStoreSpi {
                     String attributes  = "{\"key.acl.name\":\"" + keyName + "\"}";
                     String description = k.getFormat() + " - " + ks.getType();
 
-                    SecretKeyEntry entry = new SecretKeyEntry(ks.getCreationDate(alias), sealedKey, cipher_field, bit_length, description, version, attributes);
+                    SecretKeyEntry entry = new SecretKeyEntry(ks.getCreationDate(alias), sealedKey, cipherField, bitLength, description, version, attributes);
 
                     deltaEntries.put(alias, entry);
                 }
@@ -772,15 +809,11 @@ public class RangerKeyStore extends KeyStoreSpi {
             }
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== engineLoadKeyStoreFile()");
-        }
+        logger.debug("<== engineLoadKeyStoreFile()");
     }
 
     public void engineLoadToKeyStoreFile(OutputStream stream, char[] storePass, char[] keyPass, char[] masterKey, String fileFormat) throws IOException {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> engineLoadToKeyStoreFile()");
-        }
+        logger.debug("==> engineLoadToKeyStoreFile()");
 
         try {
             KeyStore ks = KeyStore.getInstance(fileFormat);
@@ -794,7 +827,7 @@ public class RangerKeyStore extends KeyStoreSpi {
                     String alias = e.nextElement();
                     Key    key;
 
-                    if(keyVaultEnabled){
+                    if (keyVaultEnabled) {
                         key = engineGetDecryptedZoneKey(alias);
                     } else {
                         key = engineGetKey(alias, masterKey);
@@ -867,8 +900,7 @@ public class RangerKeyStore extends KeyStoreSpi {
                 Long   creationDate = new Date().getTime();
                 String attributes   = secretKey.attributes;
 
-                xxRangerKeyStore = mapObjectToEntity(alias, creationDate, encryptedKey, meta.getCipher(),
-                                                     meta.getBitLength(), meta.getDescription(), meta.getVersions(), attributes);
+                xxRangerKeyStore = mapObjectToEntity(alias, creationDate, encryptedKey, meta.getCipher(), meta.getBitLength(), meta.getDescription(), meta.getVersions(), attributes);
             } else {
                 byte[]   encryptedKey = rangerMKeyProvider.encryptZoneKey(key);
                 Long     creationDate = secretKey.date.getTime();
@@ -879,8 +911,7 @@ public class RangerKeyStore extends KeyStoreSpi {
                     version++;
                 }
 
-                xxRangerKeyStore = mapObjectToEntity(alias, creationDate, encryptedKey, secretKey.cipher_field,
-                                                     secretKey.bit_length, secretKey.description, version, secretKey.attributes);
+                xxRangerKeyStore = mapObjectToEntity(alias, creationDate, encryptedKey, secretKey.cipherField, secretKey.bitLength, secretKey.description, version, secretKey.attributes);
             }
 
             return xxRangerKeyStore;
@@ -889,14 +920,14 @@ public class RangerKeyStore extends KeyStoreSpi {
         }
     }
 
-    private XXRangerKeyStore mapObjectToEntity(String alias, Long creationDate, byte[] byteArray, String cipher_field, int bit_length, String description, int version, String attributes) {
+    private XXRangerKeyStore mapObjectToEntity(String alias, Long creationDate, byte[] byteArray, String cipherField, int bitLength, String description, int version, String attributes) {
         XXRangerKeyStore xxRangerKeyStore = new XXRangerKeyStore();
 
         xxRangerKeyStore.setAlias(alias);
         xxRangerKeyStore.setCreatedDate(creationDate);
         xxRangerKeyStore.setEncoded(DatatypeConverter.printBase64Binary(byteArray));
-        xxRangerKeyStore.setCipher(cipher_field);
-        xxRangerKeyStore.setBitLength(bit_length);
+        xxRangerKeyStore.setCipher(cipherField);
+        xxRangerKeyStore.setBitLength(bitLength);
         xxRangerKeyStore.setDescription(description);
         xxRangerKeyStore.setVersion(version);
         xxRangerKeyStore.setAttributes(attributes);
@@ -905,9 +936,7 @@ public class RangerKeyStore extends KeyStoreSpi {
     }
 
     private void dbOperationDelete(String alias) {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> dbOperationDelete({})", alias);
-        }
+        logger.debug("==> dbOperationDelete({})", alias);
 
         try {
             if (kmsDao != null) {
@@ -917,9 +946,7 @@ public class RangerKeyStore extends KeyStoreSpi {
             logger.error("dbOperationDelete({}) error", alias, e);
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== dbOperationDelete({})", alias);
-        }
+        logger.debug("<== dbOperationDelete({})", alias);
     }
 
     private XXRangerKeyStore mapToEntityBean(XXRangerKeyStore rangerKMSKeyStore, XXRangerKeyStore xxRangerKeyStore) {
@@ -936,9 +963,7 @@ public class RangerKeyStore extends KeyStoreSpi {
     }
 
     private List<XXRangerKeyStore> dbOperationLoad() {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> dbOperationLoad()");
-        }
+        logger.debug("==> dbOperationLoad()");
 
         List<XXRangerKeyStore> ret = null;
 
@@ -950,9 +975,7 @@ public class RangerKeyStore extends KeyStoreSpi {
             logger.error("dbOperationLoad() error", e);
         }
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== dbOperationLoad(): count={}", (ret != null ? ret.size() : 0));
-        }
+        logger.debug("<== dbOperationLoad(): count={}", (ret != null ? ret.size() : 0));
 
         return ret;
     }
@@ -983,71 +1006,147 @@ public class RangerKeyStore extends KeyStoreSpi {
         return alias.toLowerCase();
     }
 
-    private SealedObject sealKey(Key key, char[] password) throws Exception {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> sealKey()");
+    public void reencryptZoneKeysIfRequired(InputStream stream, char[] password) throws Exception {
+        logger.debug("==> RangerKeyStore.reencryptZoneKeysIfRequired");
+        try {
+            this.engineLoad(stream, password);
+            Set<String> keyAliases = new HashSet<>(keyEntries.keySet());
+
+            // Check if re-encryption is even required.
+            if (isReencryptionRequired(keyAliases)) {
+                logger.info("Count of key aliases to be re-encrypted={}", keyAliases.size());
+                Map<String, Object> keyStoreEntries = new HashMap<>(keyAliases.size());
+                for (String keyAlias : keyAliases) {
+                    Key            key   = this.engineGetKey(keyAlias, password);
+                    SecretKeyEntry entry = (SecretKeyEntry) keyEntries.remove(keyAlias);
+                    SecretKeyEntry secretKeyEntry = this.prepareKeyEntry(keyAlias, key, password, entry.cipherField, entry.bitLength, entry.description, entry.version, entry.attributes);
+                    String finalAlias = convertAlias(keyAlias);
+                    keyStoreEntries.put(finalAlias, secretKeyEntry);
+                    keyEntries.put(convertAlias(keyAlias), secretKeyEntry);
+                }
+
+                List<XXRangerKeyStore> keyStores = this.prepareRangerKeyStores(keyStoreEntries, password);
+                this.dbOperationBulkUpdate(keyStores);
+
+                logger.info("All zone keys got re-encrypted");
+            }
+        } catch (Exception e) {
+            logger.error("Error occurred while re-encrypting the zone keys", e);
+            throw e;
+        } finally {
+            logger.debug("<== RangerKeyStore.reencryptZoneKeysWithNewAlgo");
         }
-
-        // Create SecretKey
-        SecretKeyFactory secretKeyFactory = SecretKeyFactory.getInstance("PBEWithMD5AndTripleDES");
-        PBEKeySpec       pbeKeySpec       = new PBEKeySpec(password);
-        SecretKey        secretKey        = secretKeyFactory.generateSecret(pbeKeySpec);
-
-        pbeKeySpec.clearPassword();
-
-        // Generate random bytes, set up the PBEParameterSpec, seal the key
-        SecureRandom random = new SecureRandom();
-        byte[]       salt   = new byte[8];
-
-        random.nextBytes(salt);
-
-        PBEParameterSpec pbeSpec = new PBEParameterSpec(salt, 20);
-        Cipher           cipher  = Cipher.getInstance("PBEWithMD5AndTripleDES");
-
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey, pbeSpec);
-
-        RangerSealedObject ret = new RangerSealedObject(key, cipher);
-
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== sealKey(): ret={}", ret);
-        }
-
-        return ret;
     }
 
-    private Key unsealKey(SealedObject sealedKey, char[] password) throws Exception {
-        if (logger.isDebugEnabled()) {
-            logger.debug("==> unsealKey()");
+    private boolean isReencryptionRequired(Set<String> keyAliases) {
+        boolean          isReencryptionRequired = false;
+        Optional<String> keyAlias               = keyAliases.stream().findFirst();
+
+        if (keyAlias.isPresent()) {
+            String alias = keyAlias.get();
+            SecretKeyEntry entry = (SecretKeyEntry) keyEntries.get(alias);
+            KeyEncrAlgorithmDetails encrDetails = fetchEncryptionDetails(entry.attributes);
+            RangerKMSKeyCryptoAPI.KMSCryptoParams cryptoParams =  this.cryptoConfigManager.getCryptoParams();
+
+            if (!cryptoParams.getKDFAlgo().getKeyDerivationAlgoName().equalsIgnoreCase(encrDetails.getKdfName()) ||
+                    !cryptoParams.getCipher().getCipherTransformation().equalsIgnoreCase(encrDetails.getKeyCipherName())) {
+                isReencryptionRequired = true;
+            }
+        }
+        return isReencryptionRequired;
+    }
+
+    private String addEncrDetailsInKeyAttrib(String jsonAttrib) throws Exception {
+        Map<String, String> attribMap = JsonUtilsV2.jsonToMap(jsonAttrib);
+        attribMap.put(KEY_ENCR_ALGO_NAME, this.cryptoConfigManager.getCryptoAlgorithm().toString());
+        attribMap.put(KEY_ENCR_CIPHER_ALGO_NAME, this.cryptoConfigManager.getCipher().toString());
+        return JsonUtilsV2.mapToJson(attribMap);
+    }
+
+    private SealedObject sealKey(Key key, char[] password, String alias) throws Exception {
+        logger.debug("==> RangerKeyStore.sealKey()");
+
+        KeyEncryptor.EncryptKeyResponse<SealedObject> response = this.kmsKeyCryptoAPI.sealKey(key, password, Optional.of(alias.getBytes(StandardCharsets.UTF_8)));
+
+        SealedObject returnObj =  new RangerSealedObject(response.getEncryptedContent(), response.getSalt(), this.cryptoConfigManager.getIterationCount());
+
+        logger.debug("<== RangerKeyStore.sealKey()");
+
+        return returnObj;
+    }
+
+    private Key unsealKey(SecretKeyEntry secretKeyEntry, char[] password, String alias) throws Exception {
+        logger.debug("==> RangerKeyStore.unsealKey()");
+
+        KeyEncrAlgorithmDetails encrDetails = fetchEncryptionDetails(secretKeyEntry.attributes);
+
+        RangerSealedObject sealedKey = (RangerSealedObject) secretKeyEntry.sealedKey;
+
+        RangerKMSKeyCryptoAPI.KMSCryptoParams cryptoParams = new RangerKMSKeyCryptoAPI.KMSCryptoParams.KMSCryptoParamsBuilder(SaltGenerationStrategy.RANDOM, getKeySpecStrategy(encrDetails.getKdfName()))
+                .iterationCount(sealedKey.getIterationCount())
+                .saltSeed(Base64.encode(sealedKey.getSalt()))
+                .kdfAlgo(encrDetails.getKdfName())
+                .cipher(SupportedCipherSuite.convert(encrDetails.keyCipherName))
+                .build();
+
+        Key unsealedKey =  this.kmsKeyCryptoAPI.unsealKey(secretKeyEntry.sealedKey, password, cryptoParams, Optional.of(alias.getBytes(StandardCharsets.UTF_8)));
+
+        logger.debug("<== RangerKeyStore.unsealKey()");
+
+        return unsealedKey;
+    }
+
+    private KeyEncrAlgorithmDetails fetchEncryptionDetails(String attrs) {
+        // fetch encryption algo name
+        String                      encrAlgoName  = null;
+        String                      keyCipherName = null;
+        try {
+            Map<String, String> jsonMap = JsonUtilsV2.jsonToMap(attrs);
+            encrAlgoName    = jsonMap.get(KEY_ENCR_ALGO_NAME);
+            keyCipherName   = jsonMap.get(KEY_ENCR_CIPHER_ALGO_NAME);
+        } catch (Exception e) {
+            String errMsg = "Error while fetching cryptoAlgoName in RangerKeyStore";
+            logger.error(errMsg, e);
+            throw new RuntimeException(errMsg, e);
         }
 
-        // Create SecretKey
-        SecretKeyFactory secretKeyFactory = SecretKeyFactory.getInstance("PBEWithMD5AndTripleDES");
-        PBEKeySpec       pbeKeySpec       = new PBEKeySpec(password);
-        SecretKey        secretKey        = secretKeyFactory.generateSecret(pbeKeySpec);
-
-        pbeKeySpec.clearPassword();
-
-        // Get the AlgorithmParameters from RangerSealedObject
-        AlgorithmParameters algorithmParameters;
-
-        if (sealedKey instanceof RangerSealedObject) {
-            algorithmParameters = ((RangerSealedObject) sealedKey).getParameters();
-        } else {
-            algorithmParameters = new RangerSealedObject(sealedKey).getParameters();
+        if (StringUtils.isEmpty(encrAlgoName)) {
+            encrAlgoName = LEGACY_DEFAULT_CRYPTO_KDF_ALGO;
         }
 
-        // Unseal the Key
-        Cipher cipher = Cipher.getInstance("PBEWithMD5AndTripleDES");
-
-        cipher.init(Cipher.DECRYPT_MODE, secretKey, algorithmParameters);
-
-        Key ret = (Key) sealedKey.getObject(cipher);
-
-        if (logger.isDebugEnabled()) {
-            logger.debug("<== unsealKey(): ret={}", ret);
+        if (RangerCryptoKDFSuite.canKDFAlgoBeUsedAsCipher(encrAlgoName)) {
+            keyCipherName = encrAlgoName;
         }
 
-        return ret;
+        if (StringUtils.isEmpty(keyCipherName)) {
+            String errMsg = "Error while mapping keyCipherName in RangerKeyStore";
+            logger.error(errMsg);
+            throw new RuntimeException(errMsg);
+        }
+        return new KeyEncrAlgorithmDetails(encrAlgoName, keyCipherName);
+    }
+
+    public void reencryptZoneKeysWithNewAlgo(InputStream stream, char[] password) throws Exception {
+        logger.debug("==> RangerKeyStore.reencryptZoneKeysWithNewAlgo");
+
+        try {
+            this.engineLoad(stream, password);
+            Set<String> keyAliases = new HashSet<>(keyEntries.keySet());
+            logger.info("Count of key aliases to be re-encrypted = {}", keyAliases.size());
+            for (String keyAlias : keyAliases) {
+                Key key = this.engineGetKey(keyAlias, password);
+                SecretKeyEntry entry = (SecretKeyEntry) keyEntries.remove(keyAlias);
+                this.addKeyEntry(keyAlias, key, password, entry.cipherField, entry.bitLength, entry.description, entry.version, entry.attributes);
+            }
+            this.engineStore(null, password);
+            logger.info("All zone keys got re-encrypted");
+        } catch (IOException | NoSuchAlgorithmException | CertificateException | UnrecoverableKeyException | KeyStoreException e) {
+            logger.error("Error occurred while re-encrypting the zone keys", e);
+            throw e;
+        }
+        finally {
+            logger.debug("<== RangerKeyStore.reencryptZoneKeysWithNewAlgo");
+        }
     }
 
     // keys
@@ -1059,8 +1158,8 @@ public class RangerKeyStore extends KeyStoreSpi {
     private static final class SecretKeyEntry {
         final Date         date; // the creation date of this entry
         final SealedObject sealedKey;
-        final String       cipher_field;
-        final int          bit_length;
+        final String       cipherField;
+        final int          bitLength;
         final String       description;
         final String       attributes;
         final int          version;
@@ -1070,21 +1169,21 @@ public class RangerKeyStore extends KeyStoreSpi {
         }
 
         SecretKeyEntry(Date date, SealedObject sealedKey, String cipher, int bitLength, String description, int version, String attributes) {
-            this.date         = date;
-            this.sealedKey    = sealedKey;
-            this.cipher_field = cipher;
-            this.bit_length   = bitLength;
-            this.description  = description;
-            this.version      = version;
-            this.attributes   = attributes;
+            this.date        = date;
+            this.sealedKey   = sealedKey;
+            this.cipherField = cipher;
+            this.bitLength   = bitLength;
+            this.description = description;
+            this.version     = version;
+            this.attributes  = attributes;
         }
     }
 
     private static final class SecretKeyByteEntry {
         final Date   date;
         final byte[] key;
-        final String cipher_field;
-        final int    bit_length;
+        final String cipherField;
+        final int    bitLength;
         final String description;
         final String attributes;
         final int    version;
@@ -1094,14 +1193,13 @@ public class RangerKeyStore extends KeyStoreSpi {
         }
 
         SecretKeyByteEntry(Date date, byte[] key, String ciper, int bitLength, String description, int version, String attributes) {
-            this.date         = date;
-            this.key          = key;
-            this.cipher_field = ciper;
-            this.bit_length   = bitLength;
-            this.description  = description;
-            this.version      = version;
-            this.attributes   = attributes;
-
+            this.date        = date;
+            this.key         = key;
+            this.cipherField = ciper;
+            this.bitLength   = bitLength;
+            this.description = description;
+            this.version     = version;
+            this.attributes  = attributes;
         }
     }
 
@@ -1111,6 +1209,10 @@ public class RangerKeyStore extends KeyStoreSpi {
     private static class RangerSealedObject extends SealedObject {
         private static final long serialVersionUID = -7551578543434362070L;
 
+        private byte[] salt;
+
+        private int iterationCount;
+
         /**
          *
          */
@@ -1118,25 +1220,35 @@ public class RangerKeyStore extends KeyStoreSpi {
             super(so);
         }
 
-        protected RangerSealedObject(Serializable object, Cipher cipher) throws IllegalBlockSizeException, IOException {
-            super(object, cipher);
+        protected RangerSealedObject(SealedObject object, byte[] salt, int iterationCount) throws IllegalBlockSizeException, IOException {
+            super(object);
+
+            this.salt = salt;
+            this.iterationCount = iterationCount;
         }
 
-        public AlgorithmParameters getParameters() throws NoSuchAlgorithmException, IOException {
-            AlgorithmParameters algorithmParameters = AlgorithmParameters.getInstance("PBEWithMD5AndTripleDES");
+        private Object readResolve() {
+            if (this.iterationCount == 0) {
+                this.iterationCount = LEGACY_DEFAULT_ITERATION_COUNT;
+            }
 
-            algorithmParameters.init(super.encodedParams);
-
-            return algorithmParameters;
+            return this;
         }
 
+        public byte[] getSalt() {
+            return this.salt;
+        }
+
+        public int getIterationCount() {
+            return this.iterationCount;
+        }
     }
 
     public static class KeyByteMetadata implements Key, Serializable {
+        private static final long serialVersionUID = 8405872419967874451L;
+
         private Metadata metadata;
         private byte[]   keyByte;
-
-        private final static long serialVersionUID = 8405872419967874451L;
 
         private KeyByteMetadata(Metadata meta, byte[] encoded) {
             this.metadata = meta;
@@ -1168,16 +1280,118 @@ public class RangerKeyStore extends KeyStoreSpi {
         }
 
         private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
-              byte[] metadataBuf = new byte[in.readInt()];
+            byte[] metadataBuf = new byte[in.readInt()];
 
-              in.readFully(metadataBuf);
+            in.readFully(metadataBuf);
 
-              byte[] keybyteBuf = new byte[in.readInt()];
+            byte[] keybyteBuf = new byte[in.readInt()];
 
-              in.readFully(keybyteBuf);
+            in.readFully(keybyteBuf);
 
-              metadata = new Metadata(metadataBuf);
-            keyByte = keybyteBuf;
+            metadata = new Metadata(metadataBuf);
+            keyByte  = keybyteBuf;
+        }
+    }
+
+    private KeySpecStrategy getKeySpecStrategy(String cryptoAlgoName) {
+        // Earlier PBEWITHMD5ANDTRIPLEDES was hardcoded and KeySpec was being created using PASSWORD_ONLY approach.
+        // So to keep it backward compatible, PASSWORD_ONLY approach for PBEKeySpec is still being used but only for PBEWith<MD>And<Cipher> type KDFs.
+
+        KeySpecStrategy keySpecStrategy;
+        if (RangerCryptoKDFSuite.canKDFAlgoBeUsedAsCipher(cryptoAlgoName)) {
+            keySpecStrategy = KeySpecStrategy.PASSWORD_ONLY;
+        } else {
+            RangerCryptoKDFSuite kdfSuite = SupportedPBECryptoKDFSuite.convert(cryptoAlgoName);
+            keySpecStrategy = kdfSuite.getKeyLength().isPresent() ? KeySpecStrategy.PASSWORD_SALT_ITERATIONCOUNT_KEYLENGTH : KeySpecStrategy.PASSWORD_SALT_ITERATIONCOUNT;
+        }
+
+        return keySpecStrategy;
+    }
+
+    public class RangerKeyStoreCryptoConfigManager implements RangerKMSCryptoConfigApi {
+        public static final String ZONE_KEY_ENCR_ALGO_PROP          = "ranger.kms.service.zonekey.encryption.algorithm";
+        public static final String ZONE_KEY_ENCR_CIPHER_PROP        = "ranger.kms.service.zonekey.encryption.cipher";
+        public static final String ZONE_KEY_ITERATION_COUNT_PROP    = "ranger.kms.service.zonekey.iteration.count";
+        public static final String ZONE_KEY_SALT_SIZE_PROP          = "ranger.kms.service.zonekey.salt.size";
+
+        public static final int ZONE_KEY_ITERATION_COUNT_DEFAULT_VALUE = LEGACY_DEFAULT_ITERATION_COUNT;
+
+        private final RangerKMSCryptoConfigManager cryptoConfigManager;
+
+        private RangerCryptoKDFSuite cryptoKDF;
+        private RangerCipherSuite    cipher;
+        private int                  saltSize;
+        private final int iterationCount;
+
+        public RangerKeyStoreCryptoConfigManager(RangerKMSCryptoConfigManager cryptoConfigManager) {
+            this.cryptoConfigManager = cryptoConfigManager;
+            this.cryptoKDF = SupportedPBECryptoKDFSuite.convert(this.cryptoConfigManager.getConfig(ZONE_KEY_ENCR_ALGO_PROP, this.cryptoConfigManager.getCryptoAlgorithm().getKeyDerivationAlgoName()));
+            this.cipher    = SupportedCipherSuite.convert(this.cryptoConfigManager.getConfig(ZONE_KEY_ENCR_CIPHER_PROP, this.cryptoConfigManager.getCipher().getCipherTransformation()));
+            this.saltSize  = this.cryptoConfigManager.getIntConfig(ZONE_KEY_SALT_SIZE_PROP, this.cryptoConfigManager.getSaltSize());
+            this.iterationCount = this.cryptoConfigManager.getIntConfig(ZONE_KEY_ITERATION_COUNT_PROP, ZONE_KEY_ITERATION_COUNT_DEFAULT_VALUE);
+        }
+
+        @Override
+        public RangerCipherSuite getCipher() {
+            return cipher;
+        }
+
+        @Override
+        public int getKeySize() {
+            return this.cryptoConfigManager.getKeySize();
+        }
+
+        @Override
+        public int getSaltSize() {
+            return this.saltSize;
+        }
+
+        @Override
+        public String getSalt() {
+            throw new UnsupportedOperationException("ZoneKey uses random salt generator");
+        }
+
+        @Override
+        public RangerCryptoKDFSuite getCryptoAlgorithm() {
+            return this.cryptoKDF;
+        }
+
+        @Override
+        public String getMessageDigestAlgorithm() {
+            return this.cryptoConfigManager.getMessageDigestAlgorithm();
+        }
+
+        @Override
+        public int getIterationCount() {
+            return this.iterationCount;
+        }
+
+        @Override
+        public RangerKMSKeyCryptoAPI.KMSCryptoParams getCryptoParams() {
+            return  this.cryptoConfigManager.prepareCryptoParamsBuilder(SaltGenerationStrategy.RANDOM, RangerKeyStore.this.getKeySpecStrategy(this.getCryptoAlgorithm().getKeyDerivationAlgoName()))
+                    .iterationCount(getIterationCount())
+                    .kdfAlgo(getCryptoAlgorithm())
+                    .cipher(getCipher())
+                    .saltSize(getSaltSize())
+                    .build();
+        }
+    }
+
+    private static class KeyEncrAlgorithmDetails {
+        private String kdfName;
+        private String keyCipherName;
+
+        public KeyEncrAlgorithmDetails(String kdfName, String keyCipherName) {
+            this.kdfName = kdfName;
+            this.keyCipherName = keyCipherName;
+        }
+
+        public String getKdfName() {
+            return kdfName;
+        }
+
+        public String getKeyCipherName() {
+            return keyCipherName;
         }
     }
 }
