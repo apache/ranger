@@ -37,6 +37,7 @@ import java.util.Map;
 public class RangerServiceDefService extends RangerServiceDefServiceBase<XXServiceDef, RangerServiceDef> {
     public static final String PROP_ENABLE_ACTION_MATCHER_IN_POLICIES_CONDITION_FOR_OZONE = "ranger.servicedef.ozone.enableActionMatcherInPoliciesCondition";
     public static final String OPTION_ENABLE_ACTION_MATCHER_IN_POLICIES_CONDITION = "enableActionMatcherInPoliciesCondition";
+    public static final String PROP_ENABLE_TEST_CONNECTION                        = "ranger.servicedef.enableTestConnection";
 
     private static final String POLICY_CONDITION_ACTION_MATCHES = "action-matches";
 
@@ -111,7 +112,28 @@ public class RangerServiceDefService extends RangerServiceDefServiceBase<XXServi
             ret.setOptions(serviceDefOptions);
         }
 
+        applyEnableTestConnectionOption(ret);
+
         return ret;
+    }
+
+    void applyEnableTestConnectionOption(RangerServiceDef serviceDef) {
+        if (serviceDef != null) {
+            Map<String, String> serviceDefOptions = serviceDef.getOptions();
+
+            if (serviceDefOptions == null) {
+                serviceDefOptions = new HashMap<>();
+            }
+
+            // An explicit value in the service-def options takes precedence over the admin site config
+            if (serviceDefOptions.get(RangerServiceDef.OPTION_ENABLE_TEST_CONNECTION) == null) {
+                boolean enableTestConnectionOption = config.getBoolean(PROP_ENABLE_TEST_CONNECTION, true);
+
+                serviceDefOptions.put(RangerServiceDef.OPTION_ENABLE_TEST_CONNECTION, Boolean.toString(enableTestConnectionOption));
+
+                serviceDef.setOptions(serviceDefOptions);
+            }
+        }
     }
 
     @Override

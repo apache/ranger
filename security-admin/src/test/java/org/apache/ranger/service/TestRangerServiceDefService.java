@@ -867,6 +867,52 @@ public class TestRangerServiceDefService {
     }
 
     @Test
+    void testEnableTestConnectionOptionConfigFalseAndOptionAbsent() {
+        RangerAdminConfig.getInstance().set(RangerServiceDefService.PROP_ENABLE_TEST_CONNECTION, Boolean.FALSE.toString());
+
+        try {
+            RangerServiceDef serviceDef = new RangerServiceDef();
+
+            serviceDef.setOptions(new HashMap<>());
+
+            serviceDefService.applyEnableTestConnectionOption(serviceDef);
+
+            assertEquals("false", serviceDef.getOptions().get(RangerServiceDef.OPTION_ENABLE_TEST_CONNECTION));
+        } finally {
+            RangerAdminConfig.getInstance().unset(RangerServiceDefService.PROP_ENABLE_TEST_CONNECTION);
+        }
+    }
+
+    @Test
+    void testEnableTestConnectionOptionExplicitValueOverridesConfig() {
+        RangerAdminConfig.getInstance().set(RangerServiceDefService.PROP_ENABLE_TEST_CONNECTION, Boolean.FALSE.toString());
+
+        try {
+            RangerServiceDef serviceDef = new RangerServiceDef();
+
+            serviceDef.setOptions(new HashMap<>());
+            serviceDef.getOptions().put(RangerServiceDef.OPTION_ENABLE_TEST_CONNECTION, Boolean.TRUE.toString());
+
+            serviceDefService.applyEnableTestConnectionOption(serviceDef);
+
+            assertEquals("true", serviceDef.getOptions().get(RangerServiceDef.OPTION_ENABLE_TEST_CONNECTION));
+        } finally {
+            RangerAdminConfig.getInstance().unset(RangerServiceDefService.PROP_ENABLE_TEST_CONNECTION);
+        }
+    }
+
+    @Test
+    void testEnableTestConnectionOptionDefaultsToTrueWhenConfigUnset() {
+        RangerAdminConfig.getInstance().unset(RangerServiceDefService.PROP_ENABLE_TEST_CONNECTION);
+
+        RangerServiceDef serviceDef = new RangerServiceDef();
+
+        serviceDefService.applyEnableTestConnectionOption(serviceDef);
+
+        assertEquals("true", serviceDef.getOptions().get(RangerServiceDef.OPTION_ENABLE_TEST_CONNECTION));
+    }
+
+    @Test
     public void testMapViewToEntityBean_intOverload_executes() throws Exception {
         Method method = RangerServiceDefWithAssignedIdService.class.getDeclaredMethod("mapViewToEntityBean", RangerServiceDef.class, XXServiceDefWithAssignedId.class, int.class);
         method.setAccessible(true);

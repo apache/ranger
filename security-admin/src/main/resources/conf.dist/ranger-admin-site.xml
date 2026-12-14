@@ -535,4 +535,9 @@
         <name>ranger.servicedef.ozone.enableActionMatcherInPoliciesCondition</name>
         <value>false</value>
     </property>
+    <property>
+        <name>ranger.servicedef.enableTestConnection</name>
+        <value>true</value>
+        <description>Set to false to hide the Test Connection button on the Edit Service form</description>
+    </property>
 </configuration>

@@ -547,6 +547,14 @@ class ServiceForm extends Component {
     }
   };
 
+  hideTestConnection = () => {
+    const isEditMode = this.props.params.serviceId !== undefined;
+    const enableTestConnection =
+      this.state?.serviceDef?.options?.enableTestConnection;
+
+    return isEditMode && String(enableTestConnection).toLowerCase() === "false";
+  };
+
   getAuditFilters = (auditFilters, serviceDef) => {
     let auditFiltersArray = [];
 
@@ -1454,7 +1462,8 @@ class ServiceForm extends Component {
                           </div>
                           <div className="form-group row mt-2 text-end">
                             <div className="col-sm-3 col-form-label">
-                              {!isEmpty(this.state.serviceDef) && (
+                              {!isEmpty(this.state.serviceDef) &&
+                                !this.hideTestConnection() && (
                                 <TestConnection
                                   getTestConnConfigs={
                                     this.getServiceConfigsToSave

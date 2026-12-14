@@ -161,6 +161,15 @@
 		</description>
 	</property>
 	<property>
+		<name>ranger.servicedef.enableTestConnection</name>
+		<value>true</value>
+		<description>
+			Default for the 'enableTestConnection' service-def option. When false, the Test Connection
+			button is hidden on the Edit Service form in the Admin UI. A service-def that sets
+			'enableTestConnection' in its options overrides this value.
+		</description>
+	</property>
+	<property>
 		<name>ranger.xuser.createdByUserId</name>
 		<value>1</value>
 	</property>
