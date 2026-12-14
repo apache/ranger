@@ -1001,7 +1001,7 @@ public class RangerKeyStore extends KeyStoreSpi {
 
         random.nextBytes(salt);
 
-        PBEParameterSpec pbeSpec = new PBEParameterSpec(salt, 20);
+        PBEParameterSpec pbeSpec = new PBEParameterSpec(salt, RangerMasterKey.ITERATION_COUNT);
         Cipher           cipher  = Cipher.getInstance("PBEWithMD5AndTripleDES");
 
         cipher.init(Cipher.ENCRYPT_MODE, secretKey, pbeSpec);
