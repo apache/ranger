@@ -1099,15 +1099,18 @@ class ServiceForm extends Component {
   render() {
     return (
       <React.Fragment>
-        <div className="clearfix">
-          <div className="header-wraper">
-            <h3 className="wrap-header bold">
-              {this.props.params.serviceId !== undefined ? `Edit` : `Create`}{" "}
-              Service
-            </h3>
-            {this.ServiceDefnBreadcrumb()}
+        {/* hideHeader: parent page (NewServiceCreate) renders its own header */}
+        {!this.props.hideHeader && (
+          <div className="clearfix">
+            <div className="header-wraper">
+              <h3 className="wrap-header bold">
+                {this.props.params.serviceId !== undefined ? `Edit` : `Create`}{" "}
+                Service
+              </h3>
+              {this.ServiceDefnBreadcrumb()}
+            </div>
           </div>
-        </div>
+        )}
         {this.state.loader ? (
           <Loader />
         ) : (
