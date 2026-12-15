@@ -1523,6 +1523,10 @@ do_authentication_setup(){
 				propertyName=ranger.authentication.method
 				newPropertyValue="${authentication_method}"
 				updatePropertyToFilePy $propertyName $newPropertyValue $config_file
+
+				propertyName=ranger.pam.service
+				newPropertyValue="${pam_service}"
+				updatePropertyToFilePy $propertyName $newPropertyValue $config_file
 			fi
 		fi
 	

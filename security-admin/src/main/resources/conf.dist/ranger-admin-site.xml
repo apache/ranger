@@ -156,6 +156,11 @@
 		<description></description>
 	</property>
 	<property>
+		<name>ranger.pam.service</name>
+		<value></value>
+		<description>PAM service (stack under /etc/pam.d) used for PAM authentication; when empty, 'ranger-admin' is used</description>
+	</property>
+	<property>
 		<name>ranger.ldap.url</name>
 		<value>ldap://</value>
 		<description></description>
