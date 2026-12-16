@@ -641,6 +641,7 @@ export const RegexValidation = {
 export const PathAssociateWithModule = {
   "Resource Based Policies": [
     "/policymanager/resource",
+    "/service/create-service",
     "/service/:serviceDefId/create",
     "/service/:serviceDefId/edit/:serviceId",
     "/service/:serviceId/policies/:policyType",
@@ -649,6 +650,7 @@ export const PathAssociateWithModule = {
   ],
   "Tag Based Policies": [
     "/policymanager/tag",
+    "/service/create-service",
     "/service/:serviceDefId/create",
     "/service/:serviceDefId/edit/:serviceId",
     "/service/:serviceId/policies/:policyType",

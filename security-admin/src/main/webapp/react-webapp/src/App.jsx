@@ -38,6 +38,9 @@ import { fetchApi, fetchCSRFConf } from "Utils/fetchAPI";
 
 const HomeComp = lazy(() => import("Views/Home"));
 const ServiceFormComp = lazy(() => import("Views/ServiceManager/ServiceForm"));
+const NewServiceCreateComp = lazy(
+  () => import("Views/ServiceManager/NewServiceCreate")
+);
 const UserProfileComp = lazy(() => import("Views/UserProfile"));
 const ZoneListingComp = lazy(() => import("Views/SecurityZone/ZoneListing"));
 const SecurityZoneFormComp = lazy(
@@ -287,6 +290,10 @@ export default class App extends Component {
                   />
                   <Route path="/service">
                     {/* SERVICE MANAGER */}
+                    <Route
+                      path="create-service"
+                      element={<NewServiceCreateComp />}
+                    />
                     <Route path=":serviceDefId">
                       {/* SERVICE CREATE */}
                       <Route path="create" element={<ServiceFormComp />} />

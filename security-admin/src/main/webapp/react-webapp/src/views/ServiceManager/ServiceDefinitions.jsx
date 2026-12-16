@@ -18,7 +18,7 @@
  */
 
 import React, { Component } from "react";
-import { Button, Col, Row } from "react-bootstrap";
+import { Button, Row } from "react-bootstrap";
 import Select from "react-select";
 import { toast } from "react-toastify";
 import { filter, map, sortBy, uniq, isEmpty, cloneDeep } from "lodash";
@@ -37,8 +37,6 @@ import ExportPolicy from "./ExportPolicy";
 import ImportPolicy from "./ImportPolicy";
 import { BlockUi, Loader } from "Components/CommonComponents";
 import { getServiceDef } from "Utils/appState";
-import noServiceImage from "Images/no-service.svg";
-
 class ServiceDefinitions extends Component {
   constructor(props) {
     super(props);
@@ -223,6 +221,7 @@ class ServiceDefinitions extends Component {
           selectedZone: { label: e.label, value: e.value },
           loader: false
         });
+        this.props.onZoneChange?.(true);
         this.props.disableTabs(false);
       } else {
         localStorage.removeItem("zoneDetails");
@@ -233,6 +232,7 @@ class ServiceDefinitions extends Component {
           selectedZone: "",
           loader: false
         });
+        this.props.onZoneChange?.(false);
         this.props.disableTabs(false);
       }
     } catch (error) {
@@ -335,8 +335,17 @@ class ServiceDefinitions extends Component {
       showImportModal,
       isAdminRole,
       isUserRole,
-      isKMSRole
+      isKMSRole,
+      isTagView
     } = this.state;
+
+    // Resource and Tag tabs: only show service defs that have at least one service instance.
+    const visibleServiceDefs = (filterServiceDefs || []).filter((def) =>
+      (filterServices || []).some((service) => service.type === def.name)
+    );
+    const isZoneSelected = !isEmpty(selectedZone);
+    // Nothing to import into / export from when the "No Services Configured" page is shown
+    const hasNoServices = isEmpty(visibleServiceDefs);
 
     const customStyles = {
       control: (provided) => ({
@@ -357,7 +366,7 @@ class ServiceDefinitions extends Component {
     return (
       <React.Fragment>
         <div>
-          <div className="text-end px-3 pt-3">
+          <div className="text-end px-3 pt-3 clearfix">
             {!isKMSRole && (
               <div
                 className="body bold  pd-b-10"
@@ -417,13 +426,11 @@ class ServiceDefinitions extends Component {
               <Button
                 variant="outline-secondary"
                 size="sm"
-                className={`${
-                  isEmpty(filterServiceDefs) ? "not-allowed" : "pe-auto"
-                } ms-2`}
+                className={`${hasNoServices ? "not-allowed" : ""} pe-auto ms-2`}
                 onClick={this.showImportModal}
                 data-id="importBtn"
                 data-cy="importBtn"
-                disabled={isEmpty(filterServiceDefs) ? true : false}
+                disabled={hasNoServices}
               >
                 <i className="fa fa-fw fa-rotate-180 fa-external-link-square" />
                 Import
@@ -446,13 +453,11 @@ class ServiceDefinitions extends Component {
               <Button
                 variant="outline-secondary"
                 size="sm"
-                className={`${
-                  isEmpty(filterServiceDefs) ? "not-allowed" : "pe-auto"
-                } ms-2`}
+                className={`${hasNoServices ? "not-allowed" : ""} pe-auto ms-2`}
                 onClick={this.showExportModal}
                 data-id="exportBtn"
                 data-cy="exportBtn"
-                disabled={isEmpty(filterServiceDefs) ? true : false}
+                disabled={hasNoServices}
               >
                 <i className="fa fa-fw fa-external-link-square" />
                 Export
@@ -460,7 +465,7 @@ class ServiceDefinitions extends Component {
             )}
             {filterServiceDefs?.length > 0 && showExportModal && (
               <ExportPolicy
-                serviceDef={filterServiceDefs}
+                serviceDef={visibleServiceDefs}
                 services={filterServices}
                 zone={selectedZone.label}
                 isParentExport={true}
@@ -475,9 +480,9 @@ class ServiceDefinitions extends Component {
           <Loader />
         ) : (
           <div className="wrap policy-manager">
-            {!isEmpty(filterServiceDefs) ? (
+            {!isEmpty(visibleServiceDefs) ? (
               <Row>
-                {filterServiceDefs?.map((serviceDef) => (
+                {visibleServiceDefs?.map((serviceDef) => (
                   <ServiceDefinition
                     key={serviceDef && serviceDef.id}
                     serviceDefData={serviceDef}
@@ -498,17 +503,28 @@ class ServiceDefinitions extends Component {
                 ))}
               </Row>
             ) : (
-              <Row className="justify-content-md-center">
-                <Col md="auto">
-                  <div className="pt-5 pr-5">
-                    <img
-                      alt="No Services"
-                      className="w-50 p-3 d-block mx-auto"
-                      src={noServiceImage}
-                    />
-                  </div>
-                </Col>
-              </Row>
+              // One empty page for every case: Resource tab, Tag tab, and zone filter
+              <div
+                className="text-center border rounded bg-light p-4 mx-auto mt-5"
+                style={{ maxWidth: "500px" }}
+              >
+                <div
+                  className="d-inline-flex align-items-center justify-content-center rounded bg-secondary bg-opacity-10 mb-3"
+                  style={{ width: "56px", height: "56px" }}
+                >
+                  <i className="fa fa-folder-open-o fa-2x text-secondary"></i>
+                </div>
+                <h5 className="bold">No Services Configured</h5>
+                <p className="text-muted">
+                  {`No ${isTagView ? "tag " : ""}services are currently configured${
+                    isZoneSelected ? ` in the "${selectedZone.label}" zone` : ""
+                  }.`}
+                  {/* Add Service is disabled while a zone is selected, so don't point to it */}
+                  {isAdminRole &&
+                    !isZoneSelected &&
+                    ' Click "Add Service" to create one.'}
+                </p>
+              </div>
             )}
             <BlockUi isUiBlock={this.state.blockUI} />
           </div>
