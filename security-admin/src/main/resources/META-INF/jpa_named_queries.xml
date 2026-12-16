@@ -2366,6 +2366,35 @@
 		</query>
 	</named-query>
 
+	<named-query name="XXGdsDataset.getLabelsAndKeywords">
+		<query>select obj.labels, obj.keywords from XXGdsDataset obj where obj.id is NOT null
+		</query>
+	</named-query>
+
+	<named-query name="XXGdsDataset.getDatasetRowsOrderById">
+		<query>select obj.id, obj.acl, obj.labels, obj.keywords from XXGdsDataset obj where obj.id is NOT null order by obj.id
+		</query>
+	</named-query>
+
+	<named-query name="XXGdsDataset.getDatasetRowsOrderByName">
+		<query>select obj.id, obj.acl, obj.labels, obj.keywords from XXGdsDataset obj where obj.id is NOT null order by obj.name, obj.id
+		</query>
+	</named-query>
+
+	<named-query name="XXGdsDataset.getDatasetRowsOrderByCreateTime">
+		<query>select obj.id, obj.acl, obj.labels, obj.keywords from XXGdsDataset obj where obj.id is NOT null order by obj.createTime, obj.id
+		</query>
+	</named-query>
+
+	<named-query name="XXGdsDataset.getDatasetRowsOrderByUpdateTime">
+		<query>select obj.id, obj.acl, obj.labels, obj.keywords from XXGdsDataset obj where obj.id is NOT null order by obj.updateTime, obj.id
+		</query>
+	</named-query>
+
+	<named-query name="XXGdsDataset.findIdsByNameLike">
+		<query>select obj.id from XXGdsDataset obj where lower(obj.name) like :namePattern</query>
+	</named-query>
+
 	<named-query name="XXGdsProject.findByGuid">
 		<query>select obj from XXGdsProject obj where obj.guid = :guid</query>
 	</named-query>
