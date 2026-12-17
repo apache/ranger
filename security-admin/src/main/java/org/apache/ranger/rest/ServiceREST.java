@@ -2845,7 +2845,10 @@ public class ServiceREST {
 								}
 							}
 							if (CollectionUtils.isNotEmpty(policiesToBeDeleted)) {
+								bizUtil.blockAuditorRoleUser();
+
 								for (RangerPolicy rangerPolicy : policiesToBeDeleted) {
+									ensureAdminAccess(rangerPolicy);
 									svcStore.deletePolicy(rangerPolicy, service);
 									if (LOG.isDebugEnabled()) {
 										LOG.debug("Policy " + rangerPolicy.getName() + " deleted successfully.");
@@ -4535,6 +4538,9 @@ public class ServiceREST {
 	private void deleteExactMatchPolicyForResource(List<RangerPolicy> policies, String user, String zoneName) throws Exception {
 		if (CollectionUtils.isNotEmpty(policies)) {
 			long totalDeletedPolicies = 0;
+
+			bizUtil.blockAuditorRoleUser();
+
 			for (RangerPolicy rangerPolicy : policies) {
 				RangerPolicy existingPolicy = null ;
 				try {
@@ -4546,6 +4552,8 @@ public class ServiceREST {
 					existingPolicy=null;
 				}
 				if (existingPolicy != null) {
+					// same authorization as DELETE /policies/{id}: an existing policy must not be deleted by a user who couldn't delete it directly
+					ensureAdminAccess(existingPolicy);
 					svcStore.deletePolicy(existingPolicy, null);
 					totalDeletedPolicies = totalDeletedPolicies + 1;
 					if (totalDeletedPolicies % RangerBizUtil.POLICY_BATCH_SIZE == 0) {
