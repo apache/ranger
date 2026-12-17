@@ -24,6 +24,7 @@ import org.apache.ranger.admin.client.datatype.RESTResponse;
 import org.apache.ranger.biz.AssetMgr;
 import org.apache.ranger.biz.RangerBizUtil;
 import org.apache.ranger.biz.RangerPolicyAdmin;
+import org.apache.ranger.biz.RangerPolicyAdminCacheForEngineOptions;
 import org.apache.ranger.biz.RoleDBStore;
 import org.apache.ranger.biz.SecurityZoneDBStore;
 import org.apache.ranger.biz.ServiceDBStore;
@@ -87,6 +88,7 @@ import org.apache.ranger.plugin.store.EmbeddedServiceDefsUtil;
 import org.apache.ranger.plugin.store.PList;
 import org.apache.ranger.plugin.store.ServiceStore;
 import org.apache.ranger.plugin.util.GrantRevokeRequest;
+import org.apache.ranger.plugin.util.JsonUtilsV2;
 import org.apache.ranger.plugin.util.RangerPluginCapability;
 import org.apache.ranger.plugin.util.RangerPurgeResult;
 import org.apache.ranger.plugin.util.SearchFilter;
@@ -121,6 +123,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Answers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -160,6 +163,8 @@ import static org.mockito.ArgumentMatchers.eq;
 @TestMethodOrder(MethodOrderer.MethodName.class)
 public class TestServiceREST {
     private static final Long   Id  = 8L;
+
+    private static final String HIVE_IMPL_CLASS_NAME = "org.apache.ranger.services.hive.RangerServiceHive";
 
     private final String grantor    = "test-grantor-1";
     private final String ownerUser  = "test-owner-user-1";
@@ -1833,6 +1838,124 @@ public class TestServiceREST {
         Mockito.when(xSecZoneRefTagServiceDao.findByTagServiceNameAndZoneId(Mockito.anyString(), Mockito.anyLong())).thenReturn(zoneTagServiceList);
         serviceREST.importPoliciesFromFile(request, null, zoneInputStream, uploadedInputStream, fileDetail, isOverride, "unzoneToUnZone");
         Mockito.verify(svcStore).createPolicy(rangerPolicy);
+    }
+
+    /*
+     * ROLE_KEY_ADMIN uses importPoliciesFromFile?deleteIfExists=true&serviceType=kms with a file holding one
+     * legitimate KMS policy and one Hive policy whose resource exactly matches an existing Hive deny policy.
+     * The Hive policy is not in the serviceType list, so it is skipped during create; the existing Hive policy
+     * must nevertheless not be deleted by a key admin.
+     */
+    @Test
+    public void test50aImportDeleteIfExistsKeyAdminCannotDeleteNonKmsPolicy() throws Exception {
+        RangerPolicy existingHiveDenyPolicy = importPolicy(101L, "hive_svc", "existing-hive-deny", "database", "finance");
+        RangerPolicy uploadedKmsPolicy      = importPolicy(null, "kms_svc", "uploaded-kms", "keyname", "key1");
+        RangerPolicy uploadedHivePolicy     = importPolicy(null, "hive_svc", "uploaded-hive", "database", "finance");
+
+        Assertions.assertThrows(WebApplicationException.class, () -> runImportWithDeleteIfExists("keyadmin", false, true, "kms", uploadedKmsPolicy, EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME, uploadedHivePolicy, HIVE_IMPL_CLASS_NAME, existingHiveDenyPolicy));
+
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class), Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class));
+    }
+
+    /*
+     * ROLE_SYS_ADMIN, who is not allowed to manage KMS policies, must not be able to delete an existing KMS policy
+     * by uploading a policy for the same resource.
+     */
+    @Test
+    public void test50bImportDeleteIfExistsSysAdminCannotDeleteKmsPolicy() throws Exception {
+        RangerPolicy existingKmsPolicy  = importPolicy(201L, "kms_svc", "existing-kms", "keyname", "key1");
+        RangerPolicy uploadedHivePolicy = importPolicy(null, "hive_svc", "uploaded-hive", "database", "finance");
+        RangerPolicy uploadedKmsPolicy  = importPolicy(null, "kms_svc", "uploaded-kms", "keyname", "key1");
+
+        Assertions.assertThrows(WebApplicationException.class, () -> runImportWithDeleteIfExists("admin", true, false, "hive", uploadedHivePolicy, HIVE_IMPL_CLASS_NAME, uploadedKmsPolicy, EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME, existingKmsPolicy));
+
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class), Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class));
+    }
+
+    /*
+     * Authorized deletes keep working: a key admin may replace an existing KMS policy via deleteIfExists.
+     */
+    @Test
+    public void test50cImportDeleteIfExistsKeyAdminCanDeleteKmsPolicy() throws Exception {
+        RangerPolicy existingKmsPolicy = importPolicy(301L, "kms_svc2", "existing-kms", "keyname", "key2");
+        RangerPolicy uploadedKmsPolicy = importPolicy(null, "kms_svc", "uploaded-kms", "keyname", "key1");
+        RangerPolicy matchingKmsPolicy = importPolicy(null, "kms_svc2", "uploaded-kms2", "keyname", "key2");
+
+        runImportWithDeleteIfExists("keyadmin", false, true, "kms", uploadedKmsPolicy, EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME, matchingKmsPolicy, EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME, existingKmsPolicy);
+
+        Mockito.verify(svcStore).deletePolicy(existingKmsPolicy, null);
+        Mockito.verify(svcStore).createPolicy(Mockito.argThat(p -> "kms_svc".equals(p.getService())));
+    }
+
+    /*
+     * Authorized deletes keep working: a system admin may replace an existing non-KMS policy via deleteIfExists.
+     */
+    @Test
+    public void test50dImportDeleteIfExistsSysAdminCanDeleteNonKmsPolicy() throws Exception {
+        RangerPolicy existingHivePolicy = importPolicy(401L, "hive_svc2", "existing-hive", "database", "sales");
+        RangerPolicy uploadedHivePolicy = importPolicy(null, "hive_svc", "uploaded-hive", "database", "finance");
+        RangerPolicy matchingHivePolicy = importPolicy(null, "hive_svc2", "uploaded-hive2", "database", "sales");
+
+        runImportWithDeleteIfExists("admin", true, false, "hive", uploadedHivePolicy, HIVE_IMPL_CLASS_NAME, matchingHivePolicy, HIVE_IMPL_CLASS_NAME, existingHivePolicy);
+
+        Mockito.verify(svcStore).deletePolicy(existingHivePolicy, null);
+        Mockito.verify(svcStore).createPolicy(Mockito.argThat(p -> "hive_svc".equals(p.getService())));
+    }
+
+    /*
+     * POST /policies?deleteIfExists=true (not part of an import): a user who is neither admin, key admin nor service
+     * admin, and has no delegated-admin rights on the matched policy, must not be able to delete it.
+     */
+    @Test
+    public void test50eCreatePolicyDeleteIfExistsUserWithoutAdminAccessCannotDeletePolicy() throws Exception {
+        RangerPolicy      existingPolicy  = importPolicy(501L, "hive_svc", "existing-hive", "database", "finance");
+        RangerPolicy      newPolicy       = importPolicy(null, "hive_svc", "new-hive", "database", "finance");
+        RangerPolicyAdmin svcPolicyAdmin  = Mockito.mock(RangerPolicyAdmin.class);
+        Set<String>       userGroups      = Collections.emptySet();
+
+        Assertions.assertThrows(WebApplicationException.class, () -> runCreatePolicyWithDeleteIfExists("plain-user", userGroups, false, svcPolicyAdmin, newPolicy, existingPolicy));
+
+        Mockito.verify(svcPolicyAdmin).isDelegatedAdminAccessAllowedForModify(Mockito.eq(existingPolicy), Mockito.eq("plain-user"), Mockito.eq(userGroups), Mockito.any(), Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class), Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class));
+        Mockito.verify(svcStore, Mockito.never()).createPolicy(Mockito.any(RangerPolicy.class));
+    }
+
+    /*
+     * Same request by a delegated-admin user (member of a group that has delegated-admin rights elsewhere) who has no
+     * modify rights on the matched policy: the delete must be refused.
+     */
+    @Test
+    public void test50fCreatePolicyDeleteIfExistsDelegatedAdminWithoutModifyAccessCannotDeletePolicy() throws Exception {
+        RangerPolicy      existingPolicy  = importPolicy(502L, "hive_svc", "existing-hive", "database", "finance");
+        RangerPolicy      newPolicy       = importPolicy(null, "hive_svc", "new-hive", "database", "finance");
+        RangerPolicyAdmin svcPolicyAdmin  = Mockito.mock(RangerPolicyAdmin.class);
+        Set<String>       userGroups      = new HashSet<>(Collections.singletonList("delegated-admin-grp"));
+
+        Assertions.assertThrows(WebApplicationException.class, () -> runCreatePolicyWithDeleteIfExists("delegated-user", userGroups, false, svcPolicyAdmin, newPolicy, existingPolicy));
+
+        Mockito.verify(svcPolicyAdmin).isDelegatedAdminAccessAllowedForModify(Mockito.eq(existingPolicy), Mockito.eq("delegated-user"), Mockito.eq(userGroups), Mockito.any(), Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class), Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class));
+        Mockito.verify(svcStore, Mockito.never()).createPolicy(Mockito.any(RangerPolicy.class));
+    }
+
+    /*
+     * Authorized deletes keep working: a delegated-admin user with modify rights on the matched policy can replace it.
+     */
+    @Test
+    public void test50gCreatePolicyDeleteIfExistsDelegatedAdminWithModifyAccessCanDeletePolicy() throws Exception {
+        RangerPolicy      existingPolicy  = importPolicy(503L, "hive_svc", "existing-hive", "database", "finance");
+        RangerPolicy      newPolicy       = importPolicy(null, "hive_svc", "new-hive", "database", "finance");
+        RangerPolicyAdmin svcPolicyAdmin  = Mockito.mock(RangerPolicyAdmin.class);
+        Set<String>       userGroups      = new HashSet<>(Collections.singletonList("delegated-admin-grp"));
+
+        runCreatePolicyWithDeleteIfExists("delegated-user", userGroups, true, svcPolicyAdmin, newPolicy, existingPolicy);
+
+        Mockito.verify(svcStore).deletePolicy(existingPolicy, null);
+        Mockito.verify(svcStore).createPolicy(newPolicy);
     }
 
     @Test
@@ -5040,6 +5163,10 @@ public class TestServiceREST {
                 throw new RuntimeException(ite.getCause());
             }
         });
+
+        Mockito.verify(bizUtil).blockAuditorRoleUser();
+        Mockito.verify(svcStore).deletePolicy(Mockito.eq(del), Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.eq(keep), Mockito.any());
     }
 
     @Test
@@ -5399,5 +5526,112 @@ public class TestServiceREST {
 
         Assertions.assertEquals(0, ret);
         Mockito.verify(spy, Mockito.never()).createPolicy(Mockito.any(RangerPolicy.class), Mockito.eq(request));
+    }
+
+    private RangerPolicy importPolicy(Long id, String serviceName, String policyName, String resourceName, String resourceValue) {
+        RangerPolicy policy = new RangerPolicy();
+
+        policy.setId(id);
+        policy.setService(serviceName);
+        policy.setName(policyName);
+        policy.setPolicyType(RangerPolicy.POLICY_TYPE_ACCESS);
+        policy.setResources(new HashMap<>(Collections.singletonMap(resourceName, new RangerPolicyResource(resourceValue))));
+
+        return policy;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void runImportWithDeleteIfExists(String loginId, boolean isAdmin, boolean isKeyAdmin, String serviceTypeParam, RangerPolicy allowedPolicy, String allowedServiceImplClass,
+            RangerPolicy otherPolicy, String otherServiceImplClass, RangerPolicy existingOtherPolicy) throws Exception {
+        HttpServletRequest                     request         = Mockito.mock(HttpServletRequest.class);
+        RangerPolicyAdminCacheForEngineOptions policyAdminCache = Mockito.mock(RangerPolicyAdminCacheForEngineOptions.class);
+        RangerPolicyAdmin                      allowedSvcAdmin = Mockito.mock(RangerPolicyAdmin.class);
+        RangerPolicyAdmin                      otherSvcAdmin   = Mockito.mock(RangerPolicyAdmin.class);
+        String                                 allowedService  = allowedPolicy.getService();
+        String                                 otherService    = otherPolicy.getService();
+        RangerService                          rangerService   = new RangerService();
+        XXService                              xAllowedService = new XXService();
+        XXService                              xOtherService   = new XXService();
+        XXServiceDef                           xAllowedSvcDef  = new XXServiceDef();
+        XXServiceDef                           xOtherSvcDef    = new XXServiceDef();
+
+        rangerService.setName(allowedService);
+        xAllowedService.setName(allowedService);
+        xAllowedService.setType(7L);
+        xAllowedSvcDef.setImplclassname(allowedServiceImplClass);
+        xOtherService.setName(otherService);
+        xOtherService.setType(8L);
+        xOtherSvcDef.setImplclassname(otherServiceImplClass);
+
+        String                     json       = "{\"policies\":[" + JsonUtilsV2.objToJson(allowedPolicy) + "," + JsonUtilsV2.objToJson(otherPolicy) + "]}";
+        InputStream                fileStream = IOUtils.toInputStream(json, "UTF-8");
+        FormDataContentDisposition fileDetail = FormDataContentDisposition.name("file").fileName("policies.json").build();
+        SearchFilter               filter     = new SearchFilter();
+
+        filter.setParam(ServiceREST.PARAM_SERVICE_TYPE, serviceTypeParam);
+
+        Mockito.when(request.getParameter(ServiceREST.PARAM_DELETE_IF_EXISTS)).thenReturn("true");
+        Mockito.when(request.getParameter(ServiceREST.PARAM_SERVICE_TYPE)).thenReturn(serviceTypeParam);
+        Mockito.when(request.getAttribute(ServiceREST.PARAM_IMPORT_IN_PROGRESS)).thenReturn(Boolean.TRUE);
+        Mockito.when(request.getRemoteUser()).thenReturn(loginId);
+        Mockito.when(searchUtil.getSearchFilter(Mockito.eq(request), Mockito.any())).thenReturn(filter);
+        Mockito.when(svcStore.getServices(Mockito.any(SearchFilter.class))).thenReturn(new ArrayList<>(Collections.singletonList(rangerService)));
+        Mockito.when(svcStore.createPolicyMap(Mockito.any(Map.class), Mockito.any(List.class), Mockito.any(), Mockito.any(Map.class), Mockito.any(List.class), Mockito.any(List.class), Mockito.any(RangerPolicy.class), Mockito.any(Map.class)))
+                .thenAnswer(invocation -> {
+                    Map<String, RangerPolicy> policiesMap = invocation.getArgument(7);
+                    RangerPolicy              policy      = invocation.getArgument(6);
+
+                    policiesMap.put(policy.getService() + policy.getName(), policy);
+
+                    return policiesMap;
+                });
+        Mockito.when(svcStore.getPolicy(existingOtherPolicy.getId())).thenReturn(existingOtherPolicy);
+        Mockito.when(restErrorUtil.createRESTException(Mockito.anyString(), Mockito.any(MessageEnums.class))).thenAnswer(invocation -> new WebApplicationException(invocation.<String>getArgument(0), HttpServletResponse.SC_FORBIDDEN));
+        Mockito.when(svcStore.isServiceAdminUser(Mockito.anyString(), Mockito.anyString())).thenReturn(false);
+        Mockito.when(validatorFactory.getPolicyValidator(svcStore)).thenReturn(policyValidator);
+        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn(loginId);
+        Mockito.when(bizUtil.isAdmin()).thenReturn(isAdmin);
+        Mockito.when(bizUtil.isKeyAdmin()).thenReturn(isKeyAdmin);
+        Mockito.when(daoManager.getXXService()).thenReturn(xServiceDao);
+        Mockito.when(xServiceDao.findByName(allowedService)).thenReturn(xAllowedService);
+        Mockito.when(xServiceDao.findByName(otherService)).thenReturn(xOtherService);
+        Mockito.when(daoManager.getXXServiceDef().getById(7L)).thenReturn(xAllowedSvcDef);
+        Mockito.when(daoManager.getXXServiceDef().getById(8L)).thenReturn(xOtherSvcDef);
+        Mockito.when(policyAdminCache.getServicePoliciesAdmin(Mockito.eq(allowedService), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(allowedSvcAdmin);
+        Mockito.when(policyAdminCache.getServicePoliciesAdmin(Mockito.eq(otherService), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(otherSvcAdmin);
+        Mockito.when(allowedSvcAdmin.getExactMatchPolicies(Mockito.any(RangerPolicy.class), Mockito.isNull())).thenReturn(Collections.emptyList());
+        Mockito.when(otherSvcAdmin.getExactMatchPolicies(Mockito.any(RangerPolicy.class), Mockito.isNull())).thenReturn(Collections.singletonList(existingOtherPolicy));
+
+        try (MockedStatic<RangerPolicyAdminCacheForEngineOptions> cacheStatic = Mockito.mockStatic(RangerPolicyAdminCacheForEngineOptions.class)) {
+            cacheStatic.when(RangerPolicyAdminCacheForEngineOptions::getInstance).thenReturn(policyAdminCache);
+
+            serviceREST.importPoliciesFromFile(request, null, null, fileStream, fileDetail, false, null);
+        }
+    }
+
+    private void runCreatePolicyWithDeleteIfExists(String loginId, Set<String> userGroups, boolean delegatedModifyAllowed, RangerPolicyAdmin svcPolicyAdmin, RangerPolicy newPolicy, RangerPolicy existingPolicy) throws Exception {
+        HttpServletRequest                     request          = Mockito.mock(HttpServletRequest.class);
+        RangerPolicyAdminCacheForEngineOptions policyAdminCache = Mockito.mock(RangerPolicyAdminCacheForEngineOptions.class);
+
+        // deleteIfExists=true and no importInProgress request attribute: this is a plain POST /policies
+        Mockito.when(request.getParameter(ServiceREST.PARAM_DELETE_IF_EXISTS)).thenReturn("true");
+        Mockito.when(request.getRemoteUser()).thenReturn(loginId);
+        Mockito.when(restErrorUtil.createRESTException(Mockito.anyInt(), Mockito.anyString(), Mockito.anyBoolean())).thenReturn(new WebApplicationException());
+        Mockito.when(validatorFactory.getPolicyValidator(svcStore)).thenReturn(policyValidator);
+        Mockito.when(svcStore.getPolicy(existingPolicy.getId())).thenReturn(existingPolicy);
+        Mockito.when(svcStore.isServiceAdminUser(Mockito.anyString(), Mockito.anyString())).thenReturn(false);
+        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn(loginId);
+        Mockito.when(bizUtil.isAdmin()).thenReturn(false);
+        Mockito.when(bizUtil.isKeyAdmin()).thenReturn(false);
+        Mockito.when(userMgr.getGroupsForUser(loginId)).thenReturn(userGroups);
+        Mockito.when(policyAdminCache.getServicePoliciesAdmin(Mockito.eq(existingPolicy.getService()), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(svcPolicyAdmin);
+        Mockito.when(svcPolicyAdmin.getExactMatchPolicies(Mockito.any(RangerPolicy.class), Mockito.isNull())).thenReturn(Collections.singletonList(existingPolicy));
+        Mockito.when(svcPolicyAdmin.isDelegatedAdminAccessAllowedForModify(Mockito.any(RangerPolicy.class), Mockito.eq(loginId), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(delegatedModifyAllowed);
+
+        try (MockedStatic<RangerPolicyAdminCacheForEngineOptions> cacheStatic = Mockito.mockStatic(RangerPolicyAdminCacheForEngineOptions.class)) {
+            cacheStatic.when(RangerPolicyAdminCacheForEngineOptions::getInstance).thenReturn(policyAdminCache);
+
+            serviceREST.createPolicy(newPolicy, request);
+        }
     }
 }

@@ -3672,7 +3672,11 @@ public class ServiceREST {
                             }
 
                             if (CollectionUtils.isNotEmpty(policiesToBeDeleted)) {
+                                bizUtil.blockAuditorRoleUser();
+
                                 for (RangerPolicy rangerPolicy : policiesToBeDeleted) {
+                                    ensureAdminAccess(rangerPolicy);
+
                                     svcStore.deletePolicy(rangerPolicy, service);
 
                                     LOG.debug("Policy {} deleted successfully.", rangerPolicy.getName());
@@ -4454,6 +4458,8 @@ public class ServiceREST {
         if (CollectionUtils.isNotEmpty(policies)) {
             long totalDeletedPolicies = 0;
 
+            bizUtil.blockAuditorRoleUser();
+
             for (RangerPolicy rangerPolicy : policies) {
                 RangerPolicy existingPolicy;
 
@@ -4468,6 +4474,9 @@ public class ServiceREST {
                 }
 
                 if (existingPolicy != null) {
+                    // same authorization as DELETE /policies/{id}: an existing policy must not be deleted by a user who couldn't delete it directly
+                    ensureAdminAccess(existingPolicy);
+
                     svcStore.deletePolicy(existingPolicy, null);
 
                     totalDeletedPolicies = totalDeletedPolicies + 1;
