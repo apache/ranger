@@ -375,7 +375,7 @@ public class KmsKeyMgr {
 							});
 					}
 					logger.debug("Create RESPONSE: [" + response + "]");
-					ret = JsonUtils.jsonToObject(response, VXKmsKey.class);
+					ret = getKeyFromUri(providers[i], vXKey.getName(), isKerberos, provider);
 					return ret;
 				} catch (Exception e) {
 					if (e instanceof UniformInterfaceException || i == providers.length - 1)
