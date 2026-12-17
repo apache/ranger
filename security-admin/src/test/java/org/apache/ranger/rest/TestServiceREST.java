@@ -1958,6 +1958,43 @@ public class TestServiceREST {
         Mockito.verify(svcStore).createPolicy(newPolicy);
     }
 
+    /*
+     * importPoliciesFromFile?updateIfExists=true&polResource=... with a services map goes through
+     * deletePoliciesForResource(). A key admin who is also a service admin of a non-KMS service can read that
+     * service's policies, but must not be able to delete them.
+     */
+    @Test
+    public void test50hImportUpdateIfExistsPolResourceKeyAdminCannotDeleteNonKmsPolicy() throws Exception {
+        RangerPolicy existingPolicy = importPolicy(601L, "hive_dest", "existing-hive", "database", "finance");
+        RangerPolicy uploadedPolicy = importPolicy(null, "hive_src", "uploaded-hive", "database", "sales");
+
+        WebApplicationException ex = Assertions.assertThrows(WebApplicationException.class, () -> runImportUpdateIfExistsWithPolResource("keyadmin", true, true, existingPolicy, uploadedPolicy));
+
+        Assertions.assertTrue(ex.getMessage().contains("Only KMS Policies"), "unexpected failure: " + ex.getMessage());
+
+        Mockito.verify(svcStore).getServicePolicies(Mockito.eq("hive_dest"), Mockito.any(SearchFilter.class));
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class), Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class));
+    }
+
+    /*
+     * Same import by a user who is allowed to read the matched policy through delegated admin, but has no modify
+     * rights on it: the delete must be refused.
+     */
+    @Test
+    public void test50iImportUpdateIfExistsPolResourceDelegatedAdminWithoutModifyAccessCannotDeletePolicy() throws Exception {
+        RangerPolicy existingPolicy = importPolicy(602L, "hive_dest", "existing-hive", "database", "finance");
+        RangerPolicy uploadedPolicy = importPolicy(null, "hive_src", "uploaded-hive", "database", "sales");
+
+        WebApplicationException ex = Assertions.assertThrows(WebApplicationException.class, () -> runImportUpdateIfExistsWithPolResource("delegated-user", false, false, existingPolicy, uploadedPolicy));
+
+        Assertions.assertTrue(ex.getMessage().contains("does not have delegated-admin privilege"), "unexpected failure: " + ex.getMessage());
+
+        Mockito.verify(svcStore).getServicePolicies(Mockito.eq("hive_dest"), Mockito.any(SearchFilter.class));
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class), Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).deletePolicy(Mockito.any(RangerPolicy.class));
+    }
+
     @Test
     public void test51getMetricByType() throws Exception {
         String type = "usergroup";
@@ -5632,6 +5669,56 @@ public class TestServiceREST {
             cacheStatic.when(RangerPolicyAdminCacheForEngineOptions::getInstance).thenReturn(policyAdminCache);
 
             serviceREST.createPolicy(newPolicy, request);
+        }
+    }
+
+    // imports a policy of "hive_src" into "hive_dest" with updateIfExists=true and polResource set; "hive_dest" already holds existingPolicy
+    private void runImportUpdateIfExistsWithPolResource(String loginId, boolean isKeyAdmin, boolean isServiceAdmin, RangerPolicy existingPolicy, RangerPolicy uploadedPolicy) throws Exception {
+        String                                 sourceService    = uploadedPolicy.getService();
+        String                                 destService      = existingPolicy.getService();
+        HttpServletRequest                     request          = Mockito.mock(HttpServletRequest.class);
+        RangerPolicyAdminCacheForEngineOptions policyAdminCache = Mockito.mock(RangerPolicyAdminCacheForEngineOptions.class);
+        RangerPolicyAdmin                      destPolicyAdmin  = Mockito.mock(RangerPolicyAdmin.class);
+        RangerService                          rangerService    = new RangerService();
+        XXService                              xDestService     = new XXService();
+        XXServiceDef                           xDestSvcDef      = new XXServiceDef();
+        InputStream                            serviceMapStream = IOUtils.toInputStream("{}", "UTF-8"); // content is irrelevant: getMapFromInputStream() is stubbed
+        InputStream                            fileStream       = IOUtils.toInputStream("{\"policies\":[" + JsonUtilsV2.objToJson(uploadedPolicy) + "]}", "UTF-8");
+        FormDataContentDisposition             fileDetail       = FormDataContentDisposition.name("file").fileName("policies.json").build();
+        Map<String, String>                    servicesMap      = new LinkedHashMap<>();
+
+        servicesMap.put(sourceService, destService);
+
+        rangerService.setName(destService);
+        xDestService.setName(destService);
+        xDestService.setType(7L);
+        xDestSvcDef.setImplclassname(HIVE_IMPL_CLASS_NAME);
+
+        Mockito.when(request.getParameter(ServiceREST.PARAM_UPDATE_IF_EXISTS)).thenReturn("true");
+        Mockito.when(request.getParameter(SearchFilter.POL_RESOURCE)).thenReturn("finance");
+        Mockito.when(request.getRemoteUser()).thenReturn(loginId);
+        Mockito.when(searchUtil.getSearchFilter(Mockito.eq(request), Mockito.any())).thenReturn(new SearchFilter());
+        Mockito.when(svcStore.getMapFromInputStream(serviceMapStream)).thenReturn(servicesMap);
+        Mockito.when(svcStore.getServicePolicies(Mockito.eq(destService), Mockito.any(SearchFilter.class))).thenReturn(new ArrayList<>(Collections.singletonList(existingPolicy)));
+        Mockito.when(svcStore.getServiceByName(destService)).thenReturn(rangerService);
+        Mockito.when(svcStore.isServiceAdminUser(destService, loginId)).thenReturn(isServiceAdmin);
+        Mockito.when(restErrorUtil.createRESTException(Mockito.anyString(), Mockito.any(MessageEnums.class))).thenAnswer(invocation -> new WebApplicationException(invocation.<String>getArgument(0), HttpServletResponse.SC_FORBIDDEN));
+        Mockito.when(restErrorUtil.createRESTException(Mockito.anyInt(), Mockito.anyString(), Mockito.anyBoolean())).thenAnswer(invocation -> new WebApplicationException(invocation.<String>getArgument(1), invocation.<Integer>getArgument(0)));
+        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn(loginId);
+        Mockito.when(bizUtil.isAdmin()).thenReturn(false);
+        Mockito.when(bizUtil.isKeyAdmin()).thenReturn(isKeyAdmin);
+        Mockito.when(userMgr.getGroupsForUser(loginId)).thenReturn(Collections.emptySet());
+        Mockito.when(daoManager.getXXService()).thenReturn(xServiceDao);
+        Mockito.when(xServiceDao.findByName(destService)).thenReturn(xDestService);
+        Mockito.when(daoManager.getXXServiceDef().getById(7L)).thenReturn(xDestSvcDef);
+        Mockito.when(policyAdminCache.getServicePoliciesAdmin(Mockito.eq(destService), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(destPolicyAdmin);
+        Mockito.when(destPolicyAdmin.isDelegatedAdminAccessAllowedForRead(Mockito.any(RangerPolicy.class), Mockito.eq(loginId), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(destPolicyAdmin.isDelegatedAdminAccessAllowedForModify(Mockito.any(RangerPolicy.class), Mockito.eq(loginId), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(false);
+
+        try (MockedStatic<RangerPolicyAdminCacheForEngineOptions> cacheStatic = Mockito.mockStatic(RangerPolicyAdminCacheForEngineOptions.class)) {
+            cacheStatic.when(RangerPolicyAdminCacheForEngineOptions::getInstance).thenReturn(policyAdminCache);
+
+            serviceREST.importPoliciesFromFile(request, serviceMapStream, null, fileStream, fileDetail, false, null);
         }
     }
 }
