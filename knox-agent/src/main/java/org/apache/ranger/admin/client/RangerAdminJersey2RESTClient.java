@@ -49,11 +49,14 @@ import org.apache.hadoop.security.AccessControlException;
 import org.apache.ranger.plugin.util.*;
 import org.apache.ranger.audit.provider.MiscUtil;
 import org.apache.ranger.authorization.utils.StringUtil;
+import org.glassfish.jersey.client.ClientConfig;
 import org.glassfish.jersey.client.ClientProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.fasterxml.jackson.jaxrs.json.JacksonJaxbJsonProvider;
 import com.google.gson.Gson;
+import org.glassfish.jersey.inject.hk2.Hk2InjectionManagerFactory;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;
@@ -401,7 +404,8 @@ public class RangerAdminJersey2RESTClient extends AbstractRangerAdminClient {
 	}
 
 	Client buildClient() {
-		
+		final ClientConfig clientConfig = createJersey2ClientConfig();
+
 		if (_isSSL) {
 			if (_sslContext == null) {
 				RangerSslHelper sslHelper = new RangerSslHelper(_sslConfigFileName);
@@ -409,18 +413,34 @@ public class RangerAdminJersey2RESTClient extends AbstractRangerAdminClient {
 			}
 			if (_hv == null) {
 				_hv = new RangerDefaultHostnameVerifier();
-			}				
+			}
 			_client = ClientBuilder.newBuilder()
 					.sslContext(_sslContext)
 					.hostnameVerifier(_hv)
+					.withConfig(clientConfig)
 					.build();
 		}
 
 		if(_client == null) {
-			_client = ClientBuilder.newClient();
+			_client = ClientBuilder.newClient(clientConfig);
 		}
-		
+
 		return _client;
+	}
+
+	/**
+	 * Policy download uses Jersey 2; Knox plugin lib also ships Jersey 1 for
+	 * {@link org.apache.ranger.plugin.util.RangerRESTClient} audit posts. Disable
+	 * Jersey auto-discovery so Jersey 1 providers (e.g. XMLRootElementProvider) are
+	 * not wired into this client.
+	 */
+	private static ClientConfig createJersey2ClientConfig() {
+		ClientConfig config = new ClientConfig();
+		config.register(JacksonJaxbJsonProvider.class);
+		config.register(Hk2InjectionManagerFactory.class);
+		config.property("jersey.config.disableAutoDiscovery", true);
+		config.property("jersey.config.server.provider.scanning.recursive", false);
+		return config;
 	}
 
 	private Response get(Map<String, String> queyParams, String relativeURL) {
