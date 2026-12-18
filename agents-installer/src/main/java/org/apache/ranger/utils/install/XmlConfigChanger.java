@@ -292,13 +292,12 @@ public class XmlConfigChanger {
             transformer.setOutputProperty(OutputKeys.INDENT, "yes");
             transformer.setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "4");
 
-            DOMSource        source = new DOMSource(doc);
-            FileOutputStream out    = new FileOutputStream(outFile);
-            StreamResult     result = new StreamResult(out);
+            DOMSource source = new DOMSource(doc);
 
-            transformer.transform(source, result);
-
-            out.close();
+            try (FileOutputStream out = new FileOutputStream(outFile)) {
+                StreamResult result = new StreamResult(out);
+                transformer.transform(source, result);
+            }
         }
     }
 
@@ -535,3 +534,4 @@ public class XmlConfigChanger {
         }
     }
 }
+
