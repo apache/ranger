@@ -56,6 +56,7 @@ import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.jaxrs.json.JacksonJaxbJsonProvider;
 import com.google.gson.Gson;
+import org.glassfish.jersey.inject.hk2.Hk2InjectionManagerFactory;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;
@@ -436,6 +437,7 @@ public class RangerAdminJersey2RESTClient extends AbstractRangerAdminClient {
 	private static ClientConfig createJersey2ClientConfig() {
 		ClientConfig config = new ClientConfig();
 		config.register(JacksonJaxbJsonProvider.class);
+		config.register(Hk2InjectionManagerFactory.class);
 		config.property("jersey.config.disableAutoDiscovery", true);
 		config.property("jersey.config.server.provider.scanning.recursive", false);
 		return config;
