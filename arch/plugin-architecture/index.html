@@ -1,0 +1,1979 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://apache.github.io/ranger/arch/plugin-architecture/">
+      
+      
+        <link rel="prev" href="../policy-model/">
+      
+      
+        <link rel="next" href="../../plugins/trino/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.ico">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Plugin architecture - Apache Ranger</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Noto+Sans:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Noto Sans";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/css/custom.css">
+    
+      <link rel="stylesheet" href="../../assets/css/table.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Plugin architecture - Apache Ranger" />
+<meta property="og:image" content="https://apache.github.io/ranger/assets/images/social/arch/plugin-architecture.png" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:url" content="https://apache.github.io/ranger/arch/plugin-architecture/" />
+<meta property="twitter:card" content="summary_large_image" />
+<meta property="twitter:title" content="Plugin architecture - Apache Ranger" />
+<meta property="twitter:image" content="https://apache.github.io/ranger/assets/images/social/arch/plugin-architecture.png" />
+</head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="deep-purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#plugin-architecture" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://ranger.apache.org" title="Apache Ranger" class="md-header__button md-logo" aria-label="Apache Ranger" data-md-component="logo">
+      
+  <img src="../../assets/brand/merged-logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Apache Ranger
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Plugin architecture
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="deep-purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-2.69L23.31 12 20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 2c-1.82 0-3.53.5-5 1.35C8 5.08 10 8.3 10 12s-2 6.92-5 8.65C6.47 21.5 8.18 22 10 22a10 10 0 0 0 10-10A10 10 0 0 0 10 2"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/apache/ranger" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    apache/ranger
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../getting-started/introduction/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Getting started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../architecture/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Architecture
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../plugins/trino/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Plugins
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../services/admin/service/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Services
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../features/gds/gds_intro/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Features
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../project/contributing/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../release-notes/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Releases
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../blog/blog/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Blog
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://ranger.apache.org" title="Apache Ranger" class="md-nav__button md-logo" aria-label="Apache Ranger" data-md-component="logo">
+      
+  <img src="../../assets/brand/merged-logo.svg" alt="logo">
+
+    </a>
+    Apache Ranger
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/apache/ranger" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    apache/ranger
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+      
+        
+        
+      
+    
+    <li class="md-nav__item md-nav__item--pruned md-nav__item--nested">
+      
+        
+  
+  
+  
+    <a href="../../getting-started/introduction/" class="md-nav__link">
+      
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      
+        <span class="md-nav__icon md-icon"></span>
+      
+    </a>
+  
+
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+      
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../policy-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin architecture
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#embedding-ranger-in-your-own-application" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Embedding Ranger in your own application
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#security-xml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ranger-&lt;type&gt;-security.xml
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#audit-xml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ranger-&lt;type&gt;-audit.xml
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#policy-refresher" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Policy refresher
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#request-and-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Request and result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#context-enrichers-and-condition-evaluators" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Context enrichers and condition evaluators
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#service-definition-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Service definition model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shim-and-class-loader-isolation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shim and class loader isolation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#audit-handler" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Audit handler
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#chained-plugins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Chained plugins
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#further-reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Further reading
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+      
+        
+        
+      
+    
+    <li class="md-nav__item md-nav__item--pruned md-nav__item--nested">
+      
+        
+  
+  
+  
+    <a href="../../plugins/trino/" class="md-nav__link">
+      
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      
+        <span class="md-nav__icon md-icon"></span>
+      
+    </a>
+  
+
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+      
+        
+        
+      
+    
+    <li class="md-nav__item md-nav__item--pruned md-nav__item--nested">
+      
+        
+  
+  
+  
+    <a href="../../services/admin/service/" class="md-nav__link">
+      
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Services
+  
+
+    
+  </span>
+  
+  
+
+      
+        <span class="md-nav__icon md-icon"></span>
+      
+    </a>
+  
+
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+      
+        
+        
+      
+    
+    <li class="md-nav__item md-nav__item--pruned md-nav__item--nested">
+      
+        
+  
+  
+  
+    <a href="../../features/gds/gds_intro/" class="md-nav__link">
+      
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+      
+        <span class="md-nav__icon md-icon"></span>
+      
+    </a>
+  
+
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+      
+        
+        
+      
+    
+    <li class="md-nav__item md-nav__item--pruned md-nav__item--nested">
+      
+        
+  
+  
+  
+    <a href="../../project/contributing/" class="md-nav__link">
+      
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      
+        <span class="md-nav__icon md-icon"></span>
+      
+    </a>
+  
+
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+      
+        
+        
+      
+    
+    <li class="md-nav__item md-nav__item--pruned md-nav__item--nested">
+      
+        
+  
+  
+  
+    <a href="../../release-notes/" class="md-nav__link">
+      
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Releases
+  
+
+    
+  </span>
+  
+  
+
+      
+        <span class="md-nav__icon md-icon"></span>
+      
+    </a>
+  
+
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+      
+        
+        
+      
+    
+    <li class="md-nav__item md-nav__item--pruned md-nav__item--nested">
+      
+        
+  
+  
+  
+    <a href="../../blog/blog/" class="md-nav__link">
+      
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blog
+  
+
+    
+  </span>
+  
+  
+
+      
+        <span class="md-nav__icon md-icon"></span>
+      
+    </a>
+  
+
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#embedding-ranger-in-your-own-application" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Embedding Ranger in your own application
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#security-xml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ranger-&lt;type&gt;-security.xml
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#audit-xml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ranger-&lt;type&gt;-audit.xml
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#policy-refresher" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Policy refresher
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#request-and-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Request and result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#context-enrichers-and-condition-evaluators" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Context enrichers and condition evaluators
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#service-definition-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Service definition model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shim-and-class-loader-isolation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shim and class loader isolation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#audit-handler" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Audit handler
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#chained-plugins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Chained plugins
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#further-reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Further reading
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      <li class="md-path__item">
+        <a href="../architecture/" class="md-path__link">
+          
+  <span class="md-ellipsis">
+    Architecture
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!---
+  Licensed to the Apache Software Foundation (ASF) under one or more
+  contributor license agreements.  See the NOTICE file distributed with
+  this work for additional information regarding copyright ownership.
+  The ASF licenses this file to You under the Apache License, Version 2.0
+  (the "License"); you may not use this file except in compliance with
+  the License.  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+
+<h1 id="plugin-architecture">Plugin Architecture<a class="headerlink" href="#plugin-architecture" title="Permanent link">&para;</a></h1>
+<p>A Ranger plugin is the piece of Ranger that lives inside the service being protected. When you
+configure the Hive plugin, for example, you add a set of jars and configuration files to HiveServer2
+so that, on every query, Hive asks Ranger's embedded policy engine whether the user may run it. The plugin
+downloads policies from Ranger Admin in the background, keeps them in memory and on local disk, and
+sends audit records for each decision. Nothing on the query path calls out to Ranger Admin.</p>
+<p>All plugins share the same core, <code>RangerBasePlugin</code> from the <code>agents-common</code> module, and a
+service-specific adapter that translates the host's authorization callback (Hive's
+<code>HiveAuthorizer</code>, HDFS's <code>INodeAttributeProvider</code>, a Kafka <code>Authorizer</code>, an HBase coprocessor, and
+so on) into Ranger's request model. This page describes that shared core: lifecycle, configuration,
+policy refresh, the request and result objects, context enrichers and condition evaluators, the
+service-definition model, class-loader isolation, and auditing. If you want to write a plugin for
+your own application, read this page first and then Custom plugins.</p>
+<h2 id="lifecycle">Lifecycle<a class="headerlink" href="#lifecycle" title="Permanent link">&para;</a></h2>
+<pre class="mermaid"><code>sequenceDiagram
+  participant H as Host service (e.g. HiveServer2)
+  participant P as Ranger plugin
+  participant A as Ranger Admin
+  participant AU as Audit framework
+
+  H-&gt;&gt;P: load the plugin
+  P-&gt;&gt;AU: initialize audit destinations
+  P-&gt;&gt;A: download roles and policies
+  A--&gt;&gt;P: ServicePolicies
+  loop every policy.pollIntervalMs
+    P-&gt;&gt;A: any change since version N?
+  end
+  H-&gt;&gt;P: authorize request
+  P-&gt;&gt;P: enrich request, evaluate policies
+  P-&gt;&gt;AU: audit event
+  P--&gt;&gt;H: decision</code></pre>
+<ol>
+<li>The host service loads the plugin through the shim (see
+   <a href="#shim-and-class-loader-isolation">Shim and class loader</a>), which reads
+   <code>ranger-&lt;type&gt;-security.xml</code>, <code>ranger-&lt;type&gt;-audit.xml</code> and the TLS settings file from the classpath.</li>
+<li>The plugin initializes the audit framework, then downloads roles and policies from Ranger Admin
+   before serving its first request, falling back to the local cache when Admin is unreachable.</li>
+<li>A background refresher polls Ranger Admin at the configured interval. Each new policy set becomes a
+   new policy engine that is swapped in atomically; in-flight requests finish on the old engine.</li>
+<li>For each operation the host asks the plugin for an access decision (and, for services that support
+   them, for data-mask and row-filter decisions). Every result becomes an audit event.</li>
+<li>When the host shuts down, the plugin stops its background threads.</li>
+</ol>
+<h2 id="embedding-ranger-in-your-own-application">Embedding Ranger in your own application<a class="headerlink" href="#embedding-ranger-in-your-own-application" title="Permanent link">&para;</a></h2>
+<p>New integrations should use the
+authorization API rather than <code>RangerBasePlugin</code> directly. The
+<code>ranger-authz-api</code> module defines a small, stable interface: build a request from the user, the
+resource and the permissions wanted, and get back a decision together with any row filter or data mask
+to apply. Two implementations exist, chosen by configuration:</p>
+<ul>
+<li><code>authz-embedded</code> evaluates policies in-process. Behind the interface it runs the same policy engine,
+  policy refresher and audit pipeline that the plugins on this page use, one per Ranger service.</li>
+<li><code>authz-remote</code> sends the same request to a Ranger PDP server over REST,
+  for applications that cannot or should not embed the engine.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="n">Properties</span><span class="w"> </span><span class="n">props</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">Properties</span><span class="p">();</span>
+<span class="n">props</span><span class="p">.</span><span class="na">load</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">FileInputStream</span><span class="p">(</span><span class="s">"ranger-authz.properties"</span><span class="p">));</span>
+
+<span class="c1">// ranger.authorizer.impl.class selects RangerEmbeddedAuthorizer (default) or RangerRemoteAuthorizer</span>
+<span class="n">RangerAuthorizer</span><span class="w"> </span><span class="n">authorizer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">RangerAuthorizerFactory</span><span class="p">.</span><span class="na">createAuthorizer</span><span class="p">(</span><span class="n">props</span><span class="p">);</span>
+<span class="n">authorizer</span><span class="p">.</span><span class="na">init</span><span class="p">();</span>
+
+<span class="n">RangerUserInfo</span><span class="w">      </span><span class="n">user</span><span class="w">    </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">RangerUserInfo</span><span class="p">(</span><span class="s">"alice"</span><span class="p">);</span>
+<span class="n">RangerAccessInfo</span><span class="w">    </span><span class="n">access</span><span class="w">  </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">RangerAccessInfo</span><span class="p">(</span><span class="s">"table:sales/customers/accounts"</span><span class="p">,</span><span class="w"> </span><span class="s">"QUERY"</span><span class="p">,</span><span class="w"> </span><span class="s">"select"</span><span class="p">);</span>
+<span class="n">RangerAccessContext</span><span class="w"> </span><span class="n">ctx</span><span class="w">     </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">RangerAccessContext</span><span class="p">(</span><span class="s">"hive"</span><span class="p">,</span><span class="w"> </span><span class="s">"dev_hive"</span><span class="p">);</span>
+
+<span class="n">RangerAuthzResult</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">authorizer</span><span class="p">.</span><span class="na">authorize</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">RangerAuthzRequest</span><span class="p">(</span><span class="n">user</span><span class="p">,</span><span class="w"> </span><span class="n">access</span><span class="p">,</span><span class="w"> </span><span class="n">ctx</span><span class="p">));</span>
+</code></pre></div>
+<p>The request and response model, the configuration of both implementations and a runnable sample are on
+the Authorization API and PDP page. Apache Polaris integrates this way.</p>
+<p><code>RangerBasePlugin</code> remains the lower-level building block that the plugins shipped in this repository
+(HDFS, Hive, HBase, Kafka, ...) and the <code>authz-embedded</code> library are built on. It is still the right
+choice when a service exposes an authorizer extension point that expects the plugin's own request and
+result objects, which is what Writing a custom plugin walks through.</p>
+<h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
+<p>The plugin reads three XML files for its service type from the classpath of the protected service:
+<code>ranger-&lt;type&gt;-security.xml</code>, <code>ranger-&lt;type&gt;-audit.xml</code> and the TLS settings file. Three optional files
+for a specific service name (<code>ranger-&lt;type&gt;-&lt;serviceName&gt;-security.xml</code> and so on) override them. Keys
+start with <code>ranger.plugin.&lt;type&gt;</code>, where <code>&lt;type&gt;</code> is the service type (<code>hive</code>, <code>trino</code>, <code>kafka</code>, ...).</p>
+<h3 id="security-xml">ranger-&lt;type&gt;-security.xml<a class="headerlink" href="#security-xml" title="Permanent link">&para;</a></h3>
+<p>Only two properties are mandatory: the name of the service in Ranger Admin whose policies the plugin
+enforces, and the Ranger Admin URL. A policy cache directory is strongly recommended, so the service
+can start and keep enforcing policies while Ranger Admin is unreachable. Every other property has a
+working default; the plugin pages document the ones that matter for each
+service, and the shipped templates, for example
+<a href="https://github.com/apache/ranger/blob/master/hive-agent/conf/ranger-hive-security.xml"><code>ranger-hive-security.xml</code></a>,
+list the rest.</p>
+<div class="highlight"><span class="filename">ranger-trino-security.xml</span><pre><span></span><code><span class="nt">&lt;configuration&gt;</span>
+<span class="w">  </span><span class="nt">&lt;property&gt;</span>
+<span class="w">    </span><span class="nt">&lt;name&gt;</span>ranger.plugin.trino.service.name<span class="nt">&lt;/name&gt;</span>
+<span class="w">    </span><span class="nt">&lt;value&gt;</span>dev_trino<span class="nt">&lt;/value&gt;</span>
+<span class="w">    </span><span class="nt">&lt;description&gt;</span>Name<span class="w"> </span>of<span class="w"> </span>the<span class="w"> </span>service<span class="w"> </span>in<span class="w"> </span>Ranger<span class="w"> </span>Admin<span class="w"> </span>whose<span class="w"> </span>policies<span class="w"> </span>this<span class="w"> </span>plugin<span class="w"> </span>enforces.<span class="nt">&lt;/description&gt;</span>
+<span class="w">  </span><span class="nt">&lt;/property&gt;</span>
+<span class="w">  </span><span class="nt">&lt;property&gt;</span>
+<span class="w">    </span><span class="nt">&lt;name&gt;</span>ranger.plugin.trino.policy.rest.url<span class="nt">&lt;/name&gt;</span>
+<span class="w">    </span><span class="nt">&lt;value&gt;</span>http://ranger-admin:6080<span class="nt">&lt;/value&gt;</span>
+<span class="w">    </span><span class="nt">&lt;description&gt;</span>Ranger<span class="w"> </span>Admin<span class="w"> </span>URL.<span class="w"> </span>Separate<span class="w"> </span>several<span class="w"> </span>URLs<span class="w"> </span>with<span class="w"> </span>commas<span class="w"> </span>for<span class="w"> </span>Ranger<span class="w"> </span>Admin<span class="w"> </span>high
+<span class="w">      </span>availability.<span class="nt">&lt;/description&gt;</span>
+<span class="w">  </span><span class="nt">&lt;/property&gt;</span>
+<span class="w">  </span><span class="nt">&lt;property&gt;</span>
+<span class="w">    </span><span class="nt">&lt;name&gt;</span>ranger.plugin.trino.policy.cache.dir<span class="nt">&lt;/name&gt;</span>
+<span class="w">    </span><span class="nt">&lt;value&gt;</span>/etc/ranger/dev_trino/policycache<span class="nt">&lt;/value&gt;</span>
+<span class="w">    </span><span class="nt">&lt;description&gt;</span>Recommended.<span class="w"> </span>Directory<span class="w"> </span>for<span class="w"> </span>the<span class="w"> </span>local<span class="w"> </span>copy<span class="w"> </span>of<span class="w"> </span>the<span class="w"> </span>downloaded<span class="w"> </span>policies,<span class="w"> </span>roles,<span class="w"> </span>tags
+<span class="w">      </span>and<span class="w"> </span>user<span class="w"> </span>store.<span class="nt">&lt;/description&gt;</span>
+<span class="w">  </span><span class="nt">&lt;/property&gt;</span>
+<span class="nt">&lt;/configuration&gt;</span>
+</code></pre></div>
+<p>The plugin's REST client authenticates to Ranger Admin with Kerberos (SPNEGO) when the host process has
+a Kerberos login, with HTTP Basic when a user name and password are configured, or with a bearer token
+obtained from an environment variable, a file, a credential store or a token supplier that the host
+registers in code; the token is fetched for every request, so it can be refreshed without restarting
+the plugin.</p>
+<h3 id="audit-xml">ranger-&lt;type&gt;-audit.xml<a class="headerlink" href="#audit-xml" title="Permanent link">&para;</a></h3>
+<p>Audit properties keep the <code>xasecure.audit</code> prefix. A destination is switched on with
+<code>xasecure.audit.destination.&lt;name&gt;=true</code> and configured with properties under the same prefix, where
+<code>&lt;name&gt;</code> is one of <code>auditserver</code>, <code>solr</code>, <code>elasticsearch</code>, <code>opensearch</code>, <code>hdfs</code>, <code>log4j</code> and the other
+destinations provided by <code>agents-audit</code>. The example sends audits to the audit server.</p>
+<div class="highlight"><span class="filename">ranger-trino-audit.xml</span><pre><span></span><code><span class="nt">&lt;configuration&gt;</span>
+<span class="w">  </span><span class="nt">&lt;property&gt;</span>
+<span class="w">    </span><span class="nt">&lt;name&gt;</span>xasecure.audit.is.enabled<span class="nt">&lt;/name&gt;</span>
+<span class="w">    </span><span class="nt">&lt;value&gt;</span>true<span class="nt">&lt;/value&gt;</span>
+<span class="w">    </span><span class="nt">&lt;description&gt;</span>Master<span class="w"> </span>switch<span class="w"> </span>for<span class="w"> </span>auditing<span class="w"> </span>in<span class="w"> </span>this<span class="w"> </span>plugin.<span class="nt">&lt;/description&gt;</span>
+<span class="w">  </span><span class="nt">&lt;/property&gt;</span>
+<span class="w">  </span><span class="nt">&lt;property&gt;</span>
+<span class="w">    </span><span class="nt">&lt;name&gt;</span>xasecure.audit.destination.auditserver<span class="nt">&lt;/name&gt;</span>
+<span class="w">    </span><span class="nt">&lt;value&gt;</span>true<span class="nt">&lt;/value&gt;</span>
+<span class="w">    </span><span class="nt">&lt;description&gt;</span>Set<span class="w"> </span>to<span class="w"> </span>true<span class="w"> </span>to<span class="w"> </span>enable<span class="w"> </span>the<span class="w"> </span>destination.<span class="w"> </span>Default:<span class="w"> </span>not<span class="w"> </span>set.<span class="nt">&lt;/description&gt;</span>
+<span class="w">  </span><span class="nt">&lt;/property&gt;</span>
+<span class="w">  </span><span class="nt">&lt;property&gt;</span>
+<span class="w">    </span><span class="nt">&lt;name&gt;</span>xasecure.audit.destination.auditserver.url<span class="nt">&lt;/name&gt;</span>
+<span class="w">    </span><span class="nt">&lt;value&gt;</span>http://ranger-audit-ingestor:7081<span class="nt">&lt;/value&gt;</span>
+<span class="w">    </span><span class="nt">&lt;description&gt;</span>URL<span class="w"> </span>of<span class="w"> </span>the<span class="w"> </span>audit<span class="w"> </span>ingestor.<span class="w"> </span>Default:<span class="w"> </span>not<span class="w"> </span>set.<span class="nt">&lt;/description&gt;</span>
+<span class="w">  </span><span class="nt">&lt;/property&gt;</span>
+<span class="w">  </span><span class="nt">&lt;property&gt;</span>
+<span class="w">    </span><span class="nt">&lt;name&gt;</span>xasecure.audit.destination.auditserver.batch.filespool.dir<span class="nt">&lt;/name&gt;</span>
+<span class="w">    </span><span class="nt">&lt;value&gt;</span>/var/log/trino/audit/auditserver/spool<span class="nt">&lt;/value&gt;</span>
+<span class="w">    </span><span class="nt">&lt;description&gt;</span>Local<span class="w"> </span>spool<span class="w"> </span>directory<span class="w"> </span>used<span class="w"> </span>when<span class="w"> </span>the<span class="w"> </span>destination<span class="w"> </span>is<span class="w"> </span>unavailable.
+<span class="w">      </span>Default:<span class="w"> </span>not<span class="w"> </span>set.<span class="nt">&lt;/description&gt;</span>
+<span class="w">  </span><span class="nt">&lt;/property&gt;</span>
+<span class="w">  </span><span class="nt">&lt;property&gt;</span>
+<span class="w">    </span><span class="nt">&lt;name&gt;</span>xasecure.audit.provider.filecache.is.enabled<span class="nt">&lt;/name&gt;</span>
+<span class="w">    </span><span class="nt">&lt;value&gt;</span>false<span class="nt">&lt;/value&gt;</span>
+<span class="w">    </span><span class="nt">&lt;description&gt;</span>Write<span class="w"> </span>events<span class="w"> </span>to<span class="w"> </span>a<span class="w"> </span>local<span class="w"> </span>file<span class="w"> </span>cache<span class="w"> </span>first<span class="w"> </span>and<span class="w"> </span>forward<span class="w"> </span>from<span class="w"> </span>there.<span class="nt">&lt;/description&gt;</span>
+<span class="w">  </span><span class="nt">&lt;/property&gt;</span>
+<span class="nt">&lt;/configuration&gt;</span>
+</code></pre></div>
+<p>The full property reference is on the Audit framework page.</p>
+<h2 id="policy-refresher">Policy refresher<a class="headerlink" href="#policy-refresher" title="Permanent link">&para;</a></h2>
+<p>The refresher is a background thread. At startup it downloads roles and policies synchronously so the
+plugin has policies before serving its first request; after that it polls at the configured interval.</p>
+<ul>
+<li><strong>Download.</strong> The refresher asks Ranger Admin for the service's policies, sending the last known
+  version, the plugin id, the cluster name and whether it accepts deltas. Admin answers with a new
+  <code>ServicePolicies</code> document only when the version changed.</li>
+<li><strong>Apply.</strong> A new policy set becomes a new policy engine (or, with deltas, a copy of the current one
+  with the changes applied), enrichers are attached, and the engine is swapped in.</li>
+<li><strong>Cache.</strong> The applied policies are written to <code>&lt;policy.cache.dir&gt;/&lt;appId&gt;_&lt;serviceName&gt;.json</code>. If
+  Admin cannot be reached at startup, the cache is read instead. If Admin reports that the service no
+  longer exists, the cache file is renamed aside and the plugin runs with no policies.</li>
+<li><strong>Failure.</strong> Any other error is logged and the plugin keeps the last known policies; the next poll
+  tries again.</li>
+<li><strong>Roles, tags, user store, GDS.</strong> Each of these has its own refresher that follows the same
+  download-and-cache pattern against its own endpoint, with the polling interval from its enricher
+  options.</li>
+</ul>
+<p>Every download is reported back to Admin, which is what populates the <strong>Audit &gt; Plugins</strong> and
+<strong>Plugin Status</strong> tabs in the UI.</p>
+<h2 id="request-and-result">Request and result<a class="headerlink" href="#request-and-result" title="Permanent link">&para;</a></h2>
+<p>For every operation the host builds an access request and receives an access result. A request names
+the resource as a map from resource level to value (for Hive: database, table, column), the access
+type from the service definition (<code>select</code>, <code>write</code>, ...), the user with their groups and roles, and the
+context of the access: when it happens, the client address, the cluster, and host-specific details
+such as the SQL statement that are only recorded in audits. A request can ask about a resource and
+everything below it, which is how "may this user access anything in this database" is answered, and
+the special access type <code>_any</code> asks whether any access at all is allowed.</p>
+<p>The result says whether a policy matched and whether the access is allowed, which policy and security
+zone decided, whether the access must be audited, and, for data-mask and row-filter evaluations, the
+mask or filter expression to apply. An undetermined result means no policy matched; the
+<a href="../policy-model/#evaluation-order">policy model</a> page explains how the host treats it.</p>
+<p>The exact fields are in
+<a href="https://github.com/apache/ranger/blob/master/agents-common/src/main/java/org/apache/ranger/plugin/policyengine/RangerAccessRequest.java"><code>RangerAccessRequest</code></a>
+and
+<a href="https://github.com/apache/ranger/blob/master/agents-common/src/main/java/org/apache/ranger/plugin/policyengine/RangerAccessResult.java"><code>RangerAccessResult</code></a>.</p>
+<h2 id="context-enrichers-and-condition-evaluators">Context enrichers and condition evaluators<a class="headerlink" href="#context-enrichers-and-condition-evaluators" title="Permanent link">&para;</a></h2>
+<p>Policies can depend on more than the resource and the user. <strong>Context enrichers</strong> run before
+evaluation and add that extra information to the request:</p>
+<ul>
+<li>the tags attached to the resource, downloaded from the tag service linked to the service;</li>
+<li>the attributes of users and groups from Ranger's user store, which also allows Ranger's own group
+  membership to be used instead of, or in addition to, the groups the host supplies;</li>
+<li>the Governed Data Sharing datasets and projects that include the resource;</li>
+<li>optionally, the geographic location of the client address, from a lookup file.</li>
+</ul>
+<p>A service definition declares which enrichers a plugin runs and how often each refreshes its data;
+the tag, user-store and GDS enrichers can also be switched on by plugin configuration.</p>
+<p><strong>Condition evaluators</strong> decide whether a policy or policy item applies to a request beyond the
+resource and access type. Ranger ships evaluators for the client IP address, the time of day,
+validity schedules, the cluster the request came from, values placed in the request context, the
+action named in the request, the presence or absence of tags, Hive resources used together in one
+query, and free-form JavaScript expressions over the request, the resource, the user and the tags.
+A service definition lists the conditions its policy editor offers and which evaluator backs each;
+Policy conditions describes them from the policy author's
+side, and Custom conditions and enrichers shows how to write
+your own. The interfaces are
+<a href="https://github.com/apache/ranger/blob/master/agents-common/src/main/java/org/apache/ranger/plugin/contextenricher/RangerContextEnricher.java"><code>RangerContextEnricher</code></a>
+and
+<a href="https://github.com/apache/ranger/blob/master/agents-common/src/main/java/org/apache/ranger/plugin/conditionevaluator/RangerConditionEvaluator.java"><code>RangerConditionEvaluator</code></a>.</p>
+<h2 id="service-definition-model">Service definition model<a class="headerlink" href="#service-definition-model" title="Permanent link">&para;</a></h2>
+<p>A service definition is the JSON contract between a plugin, Ranger Admin's UI and the policy engine.
+It is what makes Ranger generic: the engine and the UI know nothing about Hive tables or Kafka topics
+except what the definition tells them. A definition describes:</p>
+<ul>
+<li>the identity of the service type, and the class Ranger Admin uses to test a connection and to look
+  up resource names while a policy is being edited (a missing or wrong class falls back to a default
+  that cannot test or look up anything, with a warning in the log);</li>
+<li>the resource hierarchy (for Hive: database, table, column, plus URL and UDF), and for each level
+  whether wildcards, recursion and excludes are supported and how values are matched;</li>
+<li>the access types (permissions) with their labels, the grants each one implies (Hive <code>all</code> implies
+  every other type) and their category;</li>
+<li>the properties an administrator fills in when creating a service, such as a connection URL and
+  credentials;</li>
+<li>the policy conditions offered in the policy editor and the context enrichers the plugin runs;</li>
+<li>which access types and resources support data masking and row filtering, and the mask types
+  available;</li>
+<li>service-wide options, for example whether deny policies and tag-based policies are enabled.</li>
+</ul>
+<p>Every item carries an id that must stay stable across versions of the definition, because Ranger
+Admin uses it to migrate existing policies when a definition changes. The shipped definitions live in
+<a href="https://github.com/apache/ranger/tree/master/agents-common/src/main/resources/service-defs"><code>agents-common/src/main/resources/service-defs</code></a>;
+<code>ranger-servicedef-hive.json</code> is a good reference for a full definition with masking and row
+filtering, and <code>ranger-servicedef-tag.json</code> for one whose only purpose is enrichers and conditions.
+The Java model is
+<a href="https://github.com/apache/ranger/blob/master/agents-common/src/main/java/org/apache/ranger/plugin/model/RangerServiceDef.java"><code>RangerServiceDef</code></a>.</p>
+<h2 id="shim-and-class-loader-isolation">Shim and class loader isolation<a class="headerlink" href="#shim-and-class-loader-isolation" title="Permanent link">&para;</a></h2>
+<p>Plugins bring their own dependency versions (Jersey, Jackson, HTTP client, and so on) that may
+conflict with the host service's. To avoid this, each plugin archive contains two layers:</p>
+<ul>
+<li><code>lib/ranger-&lt;type&gt;-plugin-shim-&lt;version&gt;.jar</code> and <code>ranger-plugin-classloader-&lt;version&gt;.jar</code> go
+  on the host's normal classpath. The shim contains only thin proxy classes.</li>
+<li><code>lib/ranger-&lt;type&gt;-plugin-impl/</code> holds the real plugin (<code>ranger-&lt;type&gt;-plugin</code>,
+  <code>ranger-plugins-common</code>, <code>ranger-audit-core</code>, <code>ranger-audit-dest-auditserver</code>,
+  <code>ranger-authz-api</code>, <code>ranger-plugins-cred</code>, <code>ranger-common-utils</code>, <code>ugsync-util</code>) and all their
+  dependencies.</li>
+</ul>
+<p>The shim creates a class loader for the plugin type, which locates the <code>ranger-&lt;type&gt;-plugin-impl</code>
+directory next to the shim jar and loads every jar in it. The class loader is child-first: it looks
+in the impl directory before delegating to the host's class loader, so the plugin sees its own
+dependency versions while still being able to load host classes (<code>HiveConf</code>, Hadoop
+<code>UserGroupInformation</code>). Around every call into the implementation, the shim switches the thread's
+context class loader to the plugin loader and restores it afterwards.</p>
+<p>The shim and the implementation use the same fully qualified class name; only the class loader
+differs. Plugins that run in a process without dependency conflicts (or that you embed in your own
+application) can skip the shim and depend on <code>ranger-plugins-common</code> directly.</p>
+<h2 id="audit-handler">Audit handler<a class="headerlink" href="#audit-handler" title="Permanent link">&para;</a></h2>
+<p>The audit handler installed in the plugin turns every result that has auditing enabled into an
+<code>AuthzAuditEvent</code> and hands it to the audit framework (<code>agents-audit</code>). The event fields, as
+serialized to the audit store, are: <code>repoType</code>, <code>repo</code> (service name), <code>reqUser</code>, <code>evtTime</code>, <code>access</code>,
+<code>resource</code>, <code>resType</code>, <code>action</code>, <code>result</code>, <code>agent</code>, <code>policy</code>, <code>policy_version</code>, <code>reason</code>, <code>enforcer</code>,
+<code>sess</code>, <code>cliType</code>, <code>cliIP</code>, <code>reqData</code>, <code>agentHost</code>, <code>logType</code>, <code>id</code>, <code>seq_num</code>, <code>event_count</code>,
+<code>event_dur_ms</code>, <code>tags</code>, <code>datasets</code>, <code>projects</code>, <code>cluster_name</code>, <code>zone_name</code>, and <code>additional_info</code>.
+When the summary queue (<code>summary.interval.ms</code>) is enabled, repeated identical events within the
+interval are collapsed into one record with <code>event_count</code> and <code>event_dur_ms</code>.</p>
+<p>The framework pipeline is asynchronous so audit never blocks the request:</p>
+<pre class="mermaid"><code>flowchart LR
+  H[RangerDefaultAuditHandler] --&gt; Q[AuditAsyncQueue]
+  Q --&gt; B[AuditBatchQueue]
+  B --&gt; S[AuditFileSpool&lt;br/&gt;local disk on failure]
+  S --&gt; D1[Solr / OpenSearch /&lt;br/&gt;Elasticsearch destination]
+  S --&gt; D2[HDFS / S3 / ADLS&lt;br/&gt;destination]
+  S --&gt; D3[Audit server&lt;br/&gt;REST destination]
+  S --&gt; D4[Log4j destination]</code></pre>
+<p>Hosts that need custom audit behavior (HDFS writes one event for the several checks of one file-system operation, Hive attaches the query
+text, multi-resource requests log once) subclass <code>RangerDefaultAuditHandler</code> or use
+<code>RangerMultiResourceAuditHandler</code>. Users, groups, or roles listed in the
+<code>ranger.plugin.&lt;type&gt;.audit.exclude.*</code> properties are never audited; audit filters defined in the
+service configuration (<code>ranger.plugin.audit.filters</code>) give finer control.</p>
+<h2 id="chained-plugins">Chained plugins<a class="headerlink" href="#chained-plugins" title="Permanent link">&para;</a></h2>
+<p>A plugin can consult the policies of another service after its own. The Hive plugin, for example,
+can chain the HDFS plugin so that a Hive URL grant is checked against HDFS policies. Configure
+<code>ranger.plugin.&lt;type&gt;.chained.services=&lt;otherService&gt;</code> and
+<code>ranger.plugin.&lt;type&gt;.chained.services.&lt;otherService&gt;.impl=&lt;RangerChainedPlugin subclass&gt;</code>. The
+chained plugin has its own refresher and policy engine; <code>RangerBasePlugin</code> merges its result with
+the primary result. Set <code>ranger.plugin.&lt;type&gt;.bypass.chained.plugin.evaluation.if.access.is.determined=true</code>
+to skip the chained evaluation once the primary engine has decided.</p>
+<h2 id="further-reading">Further reading<a class="headerlink" href="#further-reading" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../policy-model/">Policy model</a>: how the engine orders and combines policies.</li>
+<li><a href="../architecture/">Ranger architecture</a>: where plugins sit in the overall system.</li>
+<li>Source: <a href="https://github.com/apache/ranger/tree/master/agents-common"><code>agents-common</code></a>,
+  <a href="https://github.com/apache/ranger/tree/master/ranger-plugin-classloader"><code>ranger-plugin-classloader</code></a>,
+  <a href="https://github.com/apache/ranger/tree/master/agents-audit"><code>agents-audit</code></a>,
+  <a href="https://github.com/apache/ranger/tree/master/ranger-examples/plugin-sampleapp"><code>ranger-examples/plugin-sampleapp</code></a>.</li>
+</ul>
+
+
+
+
+
+
+
+  
+    
+  
+  
+
+
+  <aside class="md-source-file">
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Last update">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 19, 2026 10:04:03 PST">December 19, 2026</span>
+  </span>
+
+    
+    
+    
+    
+  </aside>
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2014-2025 The Apache Software Foundation
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://the-asf.slack.com/archives/C4SC5NXAA" target="_blank" rel="noopener" title="the-asf.slack.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M94.1 315.1c0 25.9-21.2 47.1-47.1 47.1S0 341 0 315.1 21.2 268 47.1 268h47.1v47.1zm23.7 0c0-25.9 21.2-47.1 47.1-47.1s47.1 21.2 47.1 47.1v117.8c0 25.9-21.2 47.1-47.1 47.1s-47.1-21.2-47.1-47.1zm47.1-189c-25.9 0-47.1-21.2-47.1-47.1s21.2-47 47.1-47S212 53.2 212 79.1v47.1h-47.1zm0 23.7c25.9 0 47.1 21.2 47.1 47.1S190.8 244 164.9 244H47.1C21.2 244 0 222.8 0 196.9s21.2-47.1 47.1-47.1zm189 47.1c0-25.9 21.2-47.1 47.1-47.1s47 21.2 47 47.1-21.2 47.1-47.1 47.1h-47.1v-47.1zm-23.7 0c0 25.9-21.2 47.1-47.1 47.1S236 222.8 236 196.9V79.1c0-25.9 21.2-47.1 47.1-47.1s47.1 21.2 47.1 47.1zm-47.1 189c25.9 0 47.1 21.2 47.1 47.1s-21.2 47-47.1 47-47.1-21.2-47.1-47.1v-47.1h47.1zm0-23.7c-25.9 0-47.1-21.2-47.1-47.1s21.2-47.1 47.1-47.1h117.8c25.9 0 47.1 21.2 47.1 47.1s-21.2 47.1-47.1 47.1z"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="mailto:dev@ranger.apache.org" target="_blank" rel="noopener" title="" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M48 64C21.5 64 0 85.5 0 112c0 15.1 7.1 29.3 19.2 38.4l208 156a48 48 0 0 0 57.6 0l208-156c12.1-9.1 19.2-23.3 19.2-38.4 0-26.5-21.5-48-48-48zM0 196v188c0 35.3 28.7 64 64 64h384c35.3 0 64-28.7 64-64V196L313.6 344.8c-34.1 25.6-81.1 25.6-115.2 0z"/></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/apache/ranger" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://hub.docker.com/r/apache/ranger" target="_blank" rel="noopener" title="hub.docker.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M349.9 236.3h-66.1v-59.4h66.1zm0-204.3h-66.1v60.7h66.1zm78.2 144.8H362v59.4h66.1zm-156.3-72.1h-66.1v60.1h66.1zm78.1 0h-66.1v60.1h66.1zm276.8 100c-14.4-9.7-47.6-13.2-73.1-8.4-3.3-24-16.7-44.9-41.1-63.7l-14-9.3-9.3 14c-18.4 27.8-23.4 73.6-3.7 103.8-8.7 4.7-25.8 11.1-48.4 10.7H2.4c-8.7 50.8 5.8 116.8 44 162.1 37.1 43.9 92.7 66.2 165.4 66.2 157.4 0 273.9-72.5 328.4-204.2 21.4.4 67.6.1 91.3-45.2 1.5-2.5 6.6-13.2 8.5-17.1zm-511.1-27.9h-66v59.4h66.1v-59.4zm78.1 0h-66.1v59.4h66.1zm78.1 0h-66.1v59.4h66.1zm-78.1-72.1h-66.1v60.1h66.1z"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.instant.prefetch", "navigation.top", "navigation.tracking", "navigation.tabs", "navigation.path", "navigation.indexes", "navigation.prune", "content.code.copy", "toc.follow", "announce.dismiss"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../assets/js/typewriter.js"></script>
+      
+        <script src="https://unpkg.com/typewriter-effect@latest/dist/core.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/vega@5"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/vega-lite@5"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/vega-embed@6"></script>
+      
+    
+  </body>
+</html>

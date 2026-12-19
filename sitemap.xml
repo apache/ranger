@@ -9,6 +9,14 @@
          <lastmod>2026-12-19</lastmod>
     </url>
     <url>
+         <loc>https://apache.github.io/ranger/arch/plugin-architecture/</loc>
+         <lastmod>2026-12-19</lastmod>
+    </url>
+    <url>
+         <loc>https://apache.github.io/ranger/arch/policy-model/</loc>
+         <lastmod>2026-12-19</lastmod>
+    </url>
+    <url>
          <loc>https://apache.github.io/ranger/blog/abac-part-1/</loc>
          <lastmod>2026-12-19</lastmod>
     </url>
@@ -45,7 +53,23 @@
          <lastmod>2026-12-19</lastmod>
     </url>
     <url>
+         <loc>https://apache.github.io/ranger/getting-started/docker/</loc>
+         <lastmod>2026-12-19</lastmod>
+    </url>
+    <url>
+         <loc>https://apache.github.io/ranger/getting-started/faq/</loc>
+         <lastmod>2026-12-19</lastmod>
+    </url>
+    <url>
+         <loc>https://apache.github.io/ranger/getting-started/first-policy/</loc>
+         <lastmod>2026-12-19</lastmod>
+    </url>
+    <url>
          <loc>https://apache.github.io/ranger/getting-started/install/</loc>
+         <lastmod>2026-12-19</lastmod>
+    </url>
+    <url>
+         <loc>https://apache.github.io/ranger/getting-started/introduction/</loc>
          <lastmod>2026-12-19</lastmod>
     </url>
     <url>

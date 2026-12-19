@@ -11,10 +11,10 @@
         <link rel="canonical" href="https://apache.github.io/ranger/getting-started/install/">
       
       
-        <link rel="prev" href="../..">
+        <link rel="prev" href="../introduction/">
       
       
-        <link rel="next" href="../trino-with-ranger/">
+        <link rel="next" href="../docker/">
       
       
         
@@ -258,7 +258,7 @@
     
     
       <li class="md-tabs__item md-tabs__item--active">
-        <a href="./" class="md-tabs__link">
+        <a href="../introduction/" class="md-tabs__link">
           
   
   
@@ -512,6 +512,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -559,6 +567,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -627,10 +663,43 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#docker" class="md-nav__link">
+  <a href="#which-setup-should-i-use" class="md-nav__link">
     <span class="md-ellipsis">
       
-        docker
+        Which setup should I use?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#default-credentials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Default credentials
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configure-ranger-for-your-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configure Ranger for your environment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Next steps
       
     </span>
   </a>
@@ -641,6 +710,62 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run Ranger with Docker
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -674,6 +799,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -689,6 +842,10 @@
   
     
     
+      
+        
+      
+        
       
         
       
@@ -1129,10 +1286,43 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#docker" class="md-nav__link">
+  <a href="#which-setup-should-i-use" class="md-nav__link">
     <span class="md-ellipsis">
       
-        docker
+        Which setup should I use?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#default-credentials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Default credentials
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configure-ranger-for-your-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configure Ranger for your environment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Next steps
       
     </span>
   </a>
@@ -1182,7 +1372,7 @@
     
     
       <li class="md-path__item">
-        <a href="./" class="md-path__link">
+        <a href="../introduction/" class="md-path__link">
           
   <span class="md-ellipsis">
     Getting started
@@ -1225,19 +1415,65 @@
 -->
 
 <h1 id="installation">Installation<a class="headerlink" href="#installation" title="Permanent link">&para;</a></h1>
+<p>There are two ways to get Apache Ranger running, and both use Docker: start a released version from
+the images on <a href="https://hub.docker.com/r/apache/ranger">Docker Hub</a>, or build the current source and run it with the Docker Compose setup in
+<code>dev-support/ranger-docker</code>. Both end with Ranger Admin listening on port 6080, and both are
+described step by step in <a href="../docker/">Run Ranger with Docker</a>.</p>
 <div class="admonition tip">
 <p class="admonition-title">Tip</p>
-<p>If you're new to Docker 🐳, we recommend reading <a href="https://docs.docker.com/get-started/overview/">Docker Docs</a>,
+<p>If you're new to Docker, we recommend reading <a href="https://docs.docker.com/get-started/overview/">Docker Docs</a>,
 which provides extensive documentation around how to get started with Docker.</p>
 </div>
-<h3 id="docker">docker <small>recommended</small><a class="headerlink" href="#docker" title="Permanent link">&para;</a></h3>
-<p>The official <a href="https://hub.docker.com/r/apache/ranger">Docker image</a> is a great way to get up and running in a few
-minutes, as it comes with all dependencies pre-installed. It contains instructions to pull the images and run docker containers for Apache Ranger and dependent services (<code>Postgres DB</code>, <code>Apache Solr</code> &amp; <code>Apache Zookeeper</code>).</p>
-<details class="warning" open="open">
-<summary>Warning</summary>
-<p>The Docker container is intended for development purposes only and
-is not suitable for production based deployment.</p>
-</details>
+<h2 id="which-setup-should-i-use">Which setup should I use?<a class="headerlink" href="#which-setup-should-i-use" title="Permanent link">&para;</a></h2>
+<dl>
+<dt>Docker Hub images</dt>
+<dd>Choose this to try a <strong>released</strong> version of Ranger Admin. Three containers are started with
+<code>docker run</code>: <code>apache/ranger</code>, <code>apache/ranger-db</code> (PostgreSQL) and <code>apache/ranger-solr</code> (the audit
+store); <code>apache/ranger-zk</code> is only needed when Solr runs in SolrCloud mode. You need Docker and
+nothing else. No other Ranger service or plugin image is published, so this setup ends at Ranger
+Admin: you can explore the UI and the REST API, define services and policies, and point your own
+plugin-enabled service at it. Go to <a href="../docker/#start">Docker Hub images</a>.</dd>
+<dt>Build from source (<code>dev-support/ranger-docker</code>)</dt>
+<dd>Choose this to try the latest code, to develop Ranger, or to run UserSync, TagSync, KMS, PDP and
+Hadoop, Hive, HBase, Kafka, Knox, Ozone or Trino containers with Ranger authorization already
+configured. On master the minimal setup is Ranger Admin, its database, Kafka, OpenSearch, the
+audit ingestor and an audit dispatcher; the audit server is not yet part of a release, which is
+why it is available only here. You need Docker with Compose v2 and git; a local JDK and Maven are
+optional because Ranger can be built in a container. Go to
+<a href="../docker/#build-from-source">Prepare the development setup</a>. <a href="../first-policy/">Your first policy</a>
+uses this setup.</dd>
+</dl>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>Both setups are intended for development and evaluation and are not suitable for production
+deployments.</p>
+</div>
+<p>To build Ranger yourself and to learn which archives the build produces, Released source and binary archives are listed on the
+<a href="../../release-notes/download/">download page</a>.</p>
+<p>This page does not describe how to configure each Ranger service or plugin for your own environment.
+That lives with the component: see <a href="#configure-ranger-for-your-environment">Configure Ranger for your environment</a>.</p>
+<h2 id="default-credentials">Default credentials<a class="headerlink" href="#default-credentials" title="Permanent link">&para;</a></h2>
+<p>Ranger Admin in Docker: user <code>admin</code>, password <code>rangerR0cks!</code>. In the development setup the passwords
+of the built-in accounts (<code>admin</code>, <code>rangerusersync</code>, <code>rangertagsync</code>, <code>keyadmin</code>) are taken from the
+<code>RANGER_*_PASSWORD</code> variables in <code>dev-support/ranger-docker/.env</code> when the database is first prepared;
+all default to <code>rangerR0cks!</code>. These are development credentials; change them before exposing Ranger
+Admin to anyone else.</p>
+<h2 id="configure-ranger-for-your-environment">Configure Ranger for your environment<a class="headerlink" href="#configure-ranger-for-your-environment" title="Permanent link">&para;</a></h2>
+<p>Each Ranger service reads its settings from site configuration files, and each plugin reads a set of
+<code>ranger-&lt;service&gt;-*.xml</code> files from the classpath of the service it protects. The reference for each
+lives on its own page:</p>
+<ul>
+<li><a href="../../services/admin/service/">Ranger Admin</a>, with Database and
+  Authentication</li>
+<li><a href="../../services/usersync/service/">UserSync</a> and <a href="../../services/tagsync/service/">TagSync</a></li>
+<li><a href="../../services/kms/service/">KMS</a>, PDP and the
+  Audit server</li>
+</ul>
+<h2 id="next-steps">Next steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../first-policy/">Your first policy</a> — create a policy and watch it being enforced.</li>
+<li><a href="../docker/">Run Ranger with Docker</a> — both setups, every compose file, port and option.</li>
+</ul>
 
 
 
@@ -1258,7 +1494,7 @@ is not suitable for production based deployment.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="January 20, 2026 14:19:41 PST">January 20, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 19, 2026 10:04:03 PST">December 19, 2026</span>
   </span>
 
     
