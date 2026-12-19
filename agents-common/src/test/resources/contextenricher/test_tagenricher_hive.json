@@ -116,5 +116,18 @@
       "accessType": "read",
       "result":[{"type":"EXPIRES_ON"},{"type":"FINANCE"}]
     }
+    ,
+    {"name":"hr.employee",
+      "resource":{"elements":{"database":"hr","table":"employee"}},
+      "accessType": "read",
+      "result":[]
+    }
+    ,
+    {"name":"hr.employee-self-or-descendants",
+      "resource":{"elements":{"database":"hr","table":"employee"}},
+      "accessType": "read",
+      "resourceMatchingScope": "SELF_OR_DESCENDANTS",
+      "result":[{"type":"PII"}]
+    }
   ]
 }
