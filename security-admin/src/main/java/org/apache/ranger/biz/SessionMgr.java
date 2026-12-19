@@ -41,6 +41,7 @@ import org.apache.ranger.entity.XXUser;
 import org.apache.ranger.security.context.RangerContextHolder;
 import org.apache.ranger.security.context.RangerSecurityContext;
 import org.apache.ranger.security.listener.RangerHttpSessionListener;
+import org.apache.ranger.security.web.filter.RangerHeaderPreAuthFilter;
 import org.apache.ranger.security.web.filter.RangerSecurityContextFormationFilter;
 import org.apache.ranger.service.AuthSessionService;
 import org.apache.ranger.util.RestUtil;
@@ -63,9 +64,11 @@ import javax.servlet.http.HttpSession;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -136,10 +139,20 @@ public class SessionMgr {
         Authentication           authentication = SecurityContextHolder.getContext().getAuthentication();
         WebAuthenticationDetails details        = (WebAuthenticationDetails) authentication.getDetails();
         String                   currentLoginId = authentication.getName();
+        String                   headerRole     = authType == XXAuthSession.AUTH_TYPE_TRUSTED_PROXY ? getHeaderAuthRole(httpRequest) : null;
 
         if (userSession != null) {
             if (validateUserSession(userSession, currentLoginId)) {
                 newSessionCreation = false;
+
+                if (!StringUtils.equals(headerRole, userSession.getHeaderAuthRole())) {
+                    logger.info("Role in header changed for user {}: earlier={}, current={}. Refreshing session roles and permissions", currentLoginId, userSession.getHeaderAuthRole(), headerRole);
+
+                    userSession.setHeaderAuthRole(headerRole);
+
+                    resetUserSessionForProfiles(userSession);
+                    resetUserModulePermission(userSession);
+                }
             }
         }
 
@@ -224,6 +237,7 @@ public class SessionMgr {
             logger.debug("session id = {} ssoenabled = {}", userSession.getLoginId(), ssoEnabled);
 
             userSession.setSSOEnabled(ssoEnabled);
+            userSession.setHeaderAuthRole(headerRole);
 
             resetUserSessionForProfiles(userSession);
             resetUserModulePermission(userSession);
@@ -273,6 +287,22 @@ public class SessionMgr {
                 permissionList.remove(RangerConstants.MODULE_KEY_MANAGER);
             } else {
                 permissionList = daoManager.getXXModuleDef().findAccessibleModulesByUserId(userSession.getUserId(), xUser.getId());
+
+                // header role is not persisted, hence the module permissions for this role are not in Ranger DB
+                if (userSession.hasHeaderAuthRole()) {
+                    Set<String> modules = new LinkedHashSet<>();
+
+                    if (permissionList != null) {
+                        modules.addAll(permissionList);
+                    }
+
+                    modules.addAll(XUserMgr.getDefaultModulesForRoles(userSession.getUserRoleList()));
+
+                    // Key Manager is for key admins only, and KMS roles are not honored from the header.
+                    modules.remove(RangerConstants.MODULE_KEY_MANAGER);
+
+                    permissionList = new ArrayList<>(modules);
+                }
             }
 
             CopyOnWriteArraySet<String>          userPermissions      = new CopyOnWriteArraySet<>(permissionList);
@@ -745,6 +775,50 @@ public class SessionMgr {
         return dbMAuthSession;
     }
 
+    /**
+     * Returns the single effective Ranger role from the roles header of the request, as a portal user holds one role.
+     * KMS roles are ignored, as KMS privileges are kept separate from Ranger admin roles (like for config super-users).
+     */
+    private static String getHeaderAuthRole(HttpServletRequest httpRequest) {
+        String ret  = null;
+        Object attr = httpRequest.getAttribute(RangerHeaderPreAuthFilter.ATTR_HEADER_AUTH_ROLES);
+
+        if (attr instanceof Collection) {
+            boolean hasAdminRole   = false;
+            boolean hasAuditorRole = false;
+            boolean hasUserRole    = false;
+
+            for (Object role : (Collection<?>) attr) {
+                if (role != null) {
+                    switch (role.toString()) {
+                        case RangerConstants.ROLE_SYS_ADMIN:
+                            hasAdminRole = true;
+                            break;
+                        case RangerConstants.ROLE_ADMIN_AUDITOR:
+                            hasAuditorRole = true;
+                            break;
+                        case RangerConstants.ROLE_USER:
+                            hasUserRole = true;
+                            break;
+                        default:
+                            logger.debug("Ignoring role {} in header", role);
+                            break;
+                    }
+                }
+            }
+
+            if (hasAdminRole) {
+                ret = RangerConstants.ROLE_SYS_ADMIN;
+            } else if (hasAuditorRole) {
+                ret = RangerConstants.ROLE_ADMIN_AUDITOR;
+            } else if (hasUserRole) {
+                ret = RangerConstants.ROLE_USER;
+            }
+        }
+
+        return ret;
+    }
+
     private void getSSOSpnegoAuthCheckForAPI(String currentLoginId, HttpServletRequest request) {
         XXPortalUser gjUser = daoManager.getXXPortalUser().findByLoginId(currentLoginId);
 
@@ -768,14 +842,27 @@ public class SessionMgr {
     }
 
     private void setUserRoles(UserSessionBase userSession) {
-        List<String>           strRoleList = new ArrayList<>();
-        List<XXPortalUserRole> roleList    = daoManager.getXXPortalUserRole().findByUserId(userSession.getUserId());
+        List<String> strRoleList = new ArrayList<>();
 
-        for (XXPortalUserRole gjUserRole : roleList) {
-            String userRole = gjUserRole.getUserRole();
+        if (userSession.hasHeaderAuthRole()) {
+            strRoleList.add(userSession.getHeaderAuthRole());
 
-            strRoleList.add(userRole);
+            logger.debug("Using role {} from header for session user {}", userSession.getHeaderAuthRole(), userSession.getLoginId());
+        } else {
+            List<XXPortalUserRole> roleList = daoManager.getXXPortalUserRole().findByUserId(userSession.getUserId());
+
+            for (XXPortalUserRole gjUserRole : roleList) {
+                String userRole = gjUserRole.getUserRole();
+
+                strRoleList.add(userRole);
+            }
         }
+
+        // roles of an existing session can change (e.g. header roles), so clear flags set for earlier roles
+        userSession.setUserAdmin(false);
+        userSession.setKeyAdmin(false);
+        userSession.setAuditUserAdmin(false);
+        userSession.setAuditKeyAdmin(false);
 
         if (strRoleList.contains(RangerConstants.ROLE_SYS_ADMIN)) {
             userSession.setUserAdmin(true);
