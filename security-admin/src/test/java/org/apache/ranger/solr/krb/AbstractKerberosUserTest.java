@@ -165,6 +165,34 @@ public class AbstractKerberosUserTest {
         verify(ctx, times(1)).login();
     }
 
+    @Test
+    void checkTGTAndRelogin_nonKeytabUserLogsOutBeforeLogin() throws Exception {
+        Subject subject = new Subject();
+
+        subject.getPrivateCredentials().add(mockTgt(-60 * 60_000L, 60_000L));
+
+        LoginContext     ctx  = mock(LoginContext.class);
+        TestKerberosUser user = new TestKerberosUser("user@EXAMPLE.COM", subject, ctx);
+
+        user.login();
+        Mockito.reset(ctx);
+
+        assertTrue(user.checkTGTAndRelogin());
+        verify(ctx, times(1)).logout();
+        verify(ctx, times(1)).login();
+    }
+
+    private static KerberosTicket mockTgt(long startOffsetMs, long endOffsetMs) {
+        KerberosTicket tgt = mock(KerberosTicket.class);
+        long           now = System.currentTimeMillis();
+
+        when(tgt.getServer()).thenReturn(new KerberosPrincipal("krbtgt/EXAMPLE.COM@EXAMPLE.COM"));
+        when(tgt.getStartTime()).thenReturn(new Date(now + startOffsetMs));
+        when(tgt.getEndTime()).thenReturn(new Date(now + endOffsetMs));
+
+        return tgt;
+    }
+
     private static class TestKerberosUser extends AbstractKerberosUser {
         private final String       principal;
         private final LoginContext ctx;
