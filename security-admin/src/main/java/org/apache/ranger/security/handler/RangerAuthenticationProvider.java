@@ -66,9 +66,15 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class RangerAuthenticationProvider implements AuthenticationProvider {
     private static final Logger logger = LoggerFactory.getLogger(RangerAuthenticationProvider.class);
+
+    private static final AtomicBoolean AD_BIND_MODE_LOGGED         = new AtomicBoolean();
+    private static final AtomicBoolean SEARCH_BIND_EMPTY_DN_WARNED = new AtomicBoolean();
+    private static final AtomicBoolean UPN_BIND_BASE_DN_WARNED     = new AtomicBoolean();
+    private static final AtomicBoolean UNKNOWN_AD_BIND_MODE_WARNED = new AtomicBoolean();
 
     private final boolean isFipsEnabled;
 
@@ -127,20 +133,12 @@ public class RangerAuthenticationProvider implements AuthenticationProvider {
                         }
                     }
                 } else if ("ACTIVE_DIRECTORY".equalsIgnoreCase(rangerAuthenticationMethod)) {
-                    authentication = getADBindAuthentication(authentication);
+                    authentication = getADAuthentication(authentication);
 
                     if (authentication != null && authentication.isAuthenticated()) {
                         blockNotActiveUser(authentication.getName());
 
                         return authentication;
-                    } else {
-                        authentication = getADAuthentication(authentication);
-
-                        if (authentication != null && authentication.isAuthenticated()) {
-                            blockNotActiveUser(authentication.getName());
-
-                            return authentication;
-                        }
                     }
                 } else if ("UNIX".equalsIgnoreCase(rangerAuthenticationMethod)) {
                     boolean isPAMAuthEnabled = PropertiesUtil.getBooleanProperty("ranger.pam.authentication.enabled", false);
@@ -231,7 +229,114 @@ public class RangerAuthenticationProvider implements AuthenticationProvider {
         return authentication.equals(UsernamePasswordAuthenticationToken.class);
     }
 
+    /**
+     * ACTIVE_DIRECTORY dispatcher. ranger.ldap.ad.bind.mode selects one of
+     * three explicit modes instead of always trying search+bind and falling
+     * back to the UPN path:
+     * <ul>
+     * <li>legacy (default) - the pre-fix behavior, unchanged: search+bind
+     * attempt followed by the UPN path with the original filter semantics</li>
+     * <li>search-bind - strict service-account bind; an empty
+     * ranger.ldap.ad.bind.dn logs a single WARN and skips the directory
+     * entirely; no UPN fallback</li>
+     * <li>upn-bind - direct user bind with no service account; requires
+     * ranger.ldap.ad.base.dn, which is passed as rootDn to Spring's
+     * ActiveDirectoryLdapAuthenticationProvider so the search stays inside the
+     * admin-scoped tree; the filter comes from ranger.ldap.ad.upn.searchfilter
+     * with Spring's native {0}=user@domain substitution</li>
+     * </ul>
+     * Unknown mode values fall back to legacy with a WARN. The JDBC fallback
+     * for local accounts is preserved in every mode.
+     */
     public Authentication getADAuthentication(Authentication authentication) {
+        String mode = adBindMode();
+        logAdBindModeOnce(mode);
+
+        if ("search-bind".equalsIgnoreCase(mode)) {
+            String rangerADBindDN = PropertiesUtil.getProperty("ranger.ldap.ad.bind.dn", "");
+
+            if (rangerADBindDN.trim().isEmpty()) {
+                warnEmptySearchBindDnOnce();
+
+                return authentication;
+            }
+
+            return getADBindAuthentication(authentication);
+        }
+
+        if ("upn-bind".equalsIgnoreCase(mode)) {
+            return getADUpnAuthentication(authentication);
+        }
+
+        if (!"legacy".equalsIgnoreCase(mode)) {
+            warnUnknownAdBindModeOnce(mode);
+        }
+
+        // legacy: the pre-fix sequence, unchanged
+        authentication = getADBindAuthentication(authentication);
+
+        if (authentication != null && authentication.isAuthenticated()) {
+            return authentication;
+        }
+
+        return getADLegacyUpnAuthentication(authentication);
+    }
+
+    /**
+     * Direct user-bind against Active Directory (user@domain) without a bind
+     * account. Only usable through ranger.ldap.ad.bind.mode=upn-bind.
+     */
+    private Authentication getADUpnAuthentication(Authentication authentication) {
+        String rangerADBaseDn = PropertiesUtil.getProperty("ranger.ldap.ad.base.dn", "");
+
+        if (rangerADBaseDn.trim().isEmpty()) {
+            warnUpnBindBaseDnOnce();
+
+            return authentication;
+        }
+
+        try {
+            String rangerADURL           = PropertiesUtil.getProperty("ranger.ldap.ad.url", "");
+            String rangerADDomain        = PropertiesUtil.getProperty("ranger.ldap.ad.domain", "");
+            String rangerLdapDefaultRole = PropertiesUtil.getProperty("ranger.ldap.default.role", "ROLE_USER");
+
+            // base.dn is passed as rootDn so the search stays inside the tree the
+            // administrator scoped, instead of the whole domain partition.
+            ActiveDirectoryLdapAuthenticationProvider adAuthenticationProvider = new ActiveDirectoryLdapAuthenticationProvider(rangerADDomain, rangerADURL, rangerADBaseDn);
+
+            adAuthenticationProvider.setConvertSubErrorCodesToExceptions(true);
+            adAuthenticationProvider.setUseAuthenticationRequestCredentials(true);
+            adAuthenticationProvider.setSearchFilter(upnSearchFilter());
+
+            // Grab the user-name and password out of the authentication object.
+            String userName     = authentication.getName();
+            String userPassword = "";
+
+            if (authentication.getCredentials() != null) {
+                userPassword = authentication.getCredentials().toString();
+            }
+
+            // getting user authenticated
+            if (userName != null && userPassword != null && !userName.trim().isEmpty() && !userPassword.trim().isEmpty()) {
+                final List<GrantedAuthority> grantedAuths = new ArrayList<>();
+
+                grantedAuths.add(new SimpleGrantedAuthority(rangerLdapDefaultRole));
+
+                final UserDetails    principal           = new User(userName, userPassword, grantedAuths);
+                final Authentication finalAuthentication = new UsernamePasswordAuthenticationToken(principal, userPassword, grantedAuths);
+
+                authentication = adAuthenticationProvider.authenticate(finalAuthentication);
+            }
+
+            return authentication;
+        } catch (Exception e) {
+            logger.error("AD Authentication Failed:", e);
+        }
+
+        return authentication;
+    }
+
+    private Authentication getADLegacyUpnAuthentication(Authentication authentication) {
         try {
             String rangerADURL                = PropertiesUtil.getProperty("ranger.ldap.ad.url", "");
             String rangerADDomain             = PropertiesUtil.getProperty("ranger.ldap.ad.domain", "");
@@ -270,6 +375,54 @@ public class RangerAuthenticationProvider implements AuthenticationProvider {
         }
 
         return authentication;
+    }
+
+    /**
+     * The search filter for upn-bind mode, with Spring's native substitution
+     * semantics: {0} is replaced with user@domain.
+     */
+    static String upnSearchFilter() {
+        String filter = PropertiesUtil.getProperty("ranger.ldap.ad.upn.searchfilter", "(&(objectClass=user)(userPrincipalName={0}))");
+
+        if (filter == null || filter.trim().isEmpty()) {
+            return "(&(objectClass=user)(userPrincipalName={0}))";
+        }
+
+        return filter;
+    }
+
+    static String adBindMode() {
+        String rawMode = PropertiesUtil.getProperty("ranger.ldap.ad.bind.mode", "legacy");
+
+        if (rawMode == null || rawMode.trim().isEmpty()) {
+            return "legacy";
+        }
+
+        return rawMode.trim();
+    }
+
+    private void logAdBindModeOnce(String mode) {
+        if (AD_BIND_MODE_LOGGED.compareAndSet(false, true)) {
+            logger.info("Ranger AD bind mode [{}] from ranger.ldap.ad.bind.mode", mode);
+        }
+    }
+
+    private void warnEmptySearchBindDnOnce() {
+        if (SEARCH_BIND_EMPTY_DN_WARNED.compareAndSet(false, true)) {
+            logger.warn("ranger.ldap.ad.bind.mode=search-bind but ranger.ldap.ad.bind.dn is empty - AD authentication is disabled; configure a service account or set ranger.ldap.ad.bind.mode=upn-bind for direct-bind login without one");
+        }
+    }
+
+    private void warnUpnBindBaseDnOnce() {
+        if (UPN_BIND_BASE_DN_WARNED.compareAndSet(false, true)) {
+            logger.warn("ranger.ldap.ad.bind.mode=upn-bind requires ranger.ldap.ad.base.dn - AD authentication is disabled; set base.dn to the directory tree the search should cover");
+        }
+    }
+
+    private void warnUnknownAdBindModeOnce(String mode) {
+        if (UNKNOWN_AD_BIND_MODE_WARNED.compareAndSet(false, true)) {
+            logger.warn("Unknown ranger.ldap.ad.bind.mode [{}] - falling back to legacy; expected legacy, search-bind or upn-bind", mode);
+        }
     }
 
     public Authentication getPamAuthentication(Authentication authentication) {
