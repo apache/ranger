@@ -19,15 +19,26 @@
 package org.apache.ranger.authorization.hbase;
 
 import static org.junit.Assert.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 
 import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.hadoop.hbase.TableName;
+import org.apache.hadoop.hbase.coprocessor.*;
+import org.apache.hadoop.hbase.client.*;
 import org.apache.hadoop.hbase.security.User;
+import org.apache.hadoop.hbase.security.access.Permission;
 import org.junit.Test;
 
 public class RangerAuthorizationCoprocessorTest {
@@ -85,5 +96,31 @@ public class RangerAuthorizationCoprocessorTest {
 
 		// Test for normal user on hbase:meta (should be allowed)
 		assertTrue(cp.isAccessForMetadataRead("read", "hbase:meta", normalUser));
+	}
+
+	@Test
+	public void test116_preSnapshotHooks_skipPermissionCheckWhenTableDescriptorNull() throws Exception {
+		RangerAuthorizationCoprocessor cp = spy(new RangerAuthorizationCoprocessor());
+		ObserverContext<MasterCoprocessorEnvironment> ctx = mock(ObserverContext.class);
+		SnapshotDescription snapshot = new SnapshotDescription("snap", TableName.valueOf("nonexistent"), SnapshotType.FLUSH);
+
+		cp.preSnapshot(ctx, snapshot, null);
+		cp.preCloneSnapshot(ctx, snapshot, null);
+		cp.preRestoreSnapshot(ctx, snapshot, null);
+
+		verify(cp, never()).requirePermission(any(ObserverContext.class), anyString(), any(byte[].class), any(Permission.Action.class));
+	}
+
+	@Test
+	public void test117_preSnapshotHooks_checkPermissionWhenTableDescriptorPresent() throws Exception {
+		RangerAuthorizationCoprocessor cp = spy(new RangerAuthorizationCoprocessor());
+		doNothing().when(cp).requirePermission(any(ObserverContext.class), anyString(), any(byte[].class), any(Permission.Action.class));
+		ObserverContext<MasterCoprocessorEnvironment> ctx = mock(ObserverContext.class);
+		SnapshotDescription snapshot = new SnapshotDescription("snap", TableName.valueOf("t"), SnapshotType.FLUSH);
+		TableDescriptor tableDescriptor = TableDescriptorBuilder.newBuilder(TableName.valueOf("t")).build();
+
+		cp.preSnapshot(ctx, snapshot, tableDescriptor);
+
+		verify(cp).requirePermission(any(ObserverContext.class), eq("snapshot"), any(byte[].class), any(Permission.Action.class));
 	}
 }
