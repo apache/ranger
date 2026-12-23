@@ -178,6 +178,44 @@ public class RangerSystemAccessControlTest {
         accessControlManager.checkCanExecuteProcedure(context(alice), aliceProcedure);
     }
 
+    @Test
+    @SuppressWarnings("PMD")
+    public void testSelectFromColumnsWithColumnOnlyGrant() {
+        Identity carol = Identity.ofUser("carol");
+
+        // carol has SELECT on alice-catalog.schema.table.id only
+        accessControlManager.checkCanSelectFromColumns(context(carol), aliceTable, ImmutableSet.of("id"));
+
+        // empty column set (SELECT COUNT(*)) should be authorized by the column grant
+        accessControlManager.checkCanSelectFromColumns(context(carol), aliceTable, ImmutableSet.of());
+
+        try {
+            accessControlManager.checkCanSelectFromColumns(context(carol), aliceTable, ImmutableSet.of("ssn"));
+            throw new AssertionError("expected AccessDeniedExeption");
+        } catch (AccessDeniedException expected) {
+        }
+
+        // dave has SELECT on id and a deny on ssn; the column deny must not block COUNT(*)
+        accessControlManager.checkCanSelectFromColumns(context(Identity.ofUser("dave")), aliceTable, ImmutableSet.of());
+
+        // erin has SELECT on id but a deny on the table; the table deny must still block COUNT(*)
+        try {
+            accessControlManager.checkCanSelectFromColumns(context(Identity.ofUser("erin")), aliceTable, ImmutableSet.of());
+            throw new AssertionError("expected AccessDeniedExeption");
+        } catch (AccessDeniedException expected) {
+        }
+
+        // frank has both an allow and a deny on ssn; he cannot read ssn, but the
+        // empty-column check only looks for an allow on some column, so COUNT(*) passes
+        try {
+            accessControlManager.checkCanSelectFromColumns(context(Identity.ofUser("frank")), aliceTable, ImmutableSet.of("ssn"));
+            throw new AssertionError("expected AccessDeniedExeption");
+        } catch (AccessDeniedException expected) {
+        }
+
+        accessControlManager.checkCanSelectFromColumns(context(Identity.ofUser("frank")), aliceTable, ImmutableSet.of());
+    }
+
     private SystemSecurityContext context(Identity id) {
         return new SystemSecurityContext(id, Optional.empty());
     }
