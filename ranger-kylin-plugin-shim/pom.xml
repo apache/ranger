@@ -59,6 +59,11 @@
                     <groupId>org.apache.kylin</groupId>
                     <artifactId>kylin-shaded-guava</artifactId>
                 </exclusion>
+                <!-- Kylin's custom RoaringBitmap build is unused by Ranger and unavailable from Central. -->
+                <exclusion>
+                    <groupId>org.roaringbitmap</groupId>
+                    <artifactId>RoaringBitmap</artifactId>
+                </exclusion>
                 <exclusion>
                     <groupId>org.roaringbitmap</groupId>
                     <artifactId>RoaringBitmap</artifactId>
