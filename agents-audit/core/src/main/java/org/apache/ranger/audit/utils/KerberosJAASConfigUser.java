@@ -35,16 +35,19 @@ import javax.security.auth.login.LoginException;
 public class KerberosJAASConfigUser extends AbstractKerberosUser {
     private static final Logger LOG = LoggerFactory.getLogger(KerberosJAASConfigUser.class);
 
-    private static final String JAAS_USE_KEYTAB = "useKeyTab";
+    private static final String JAAS_USE_KEYTAB       = "useKeyTab";
+    private static final String JAAS_USE_TICKET_CACHE = "useTicketCache";
 
     private final String        configName;
     private final Configuration config;
     private final boolean       optionUseKeyTab;
+    private final boolean       optionUseTicketCache;
 
     public KerberosJAASConfigUser(final String configName, final Configuration config) {
-        this.configName      = configName;
-        this.config          = config;
-        this.optionUseKeyTab = getBooleanOption(JAAS_USE_KEYTAB);
+        this.configName           = configName;
+        this.config               = config;
+        this.optionUseKeyTab      = getBooleanOption(JAAS_USE_KEYTAB);
+        this.optionUseTicketCache = getBooleanOption(JAAS_USE_TICKET_CACHE);
     }
 
 
@@ -67,14 +70,19 @@ public class KerberosJAASConfigUser extends AbstractKerberosUser {
     }
 
     /**
-     * Solr/Kafka outbound JAAS clients (audit dispatcher, plugin Solr
-     * destination) use {@code useKeyTab=true}. Opt those principals into
-     * in-place keytab relogin so shipped {@code useTicketCache=true} does not
-     * fail at TGT renewal with {@code "No key to store"}.
+     * In-place relogin is used only with {@code useKeyTab=true} and
+     * {@code useTicketCache=true}. In that combination {@code logout(); login()}
+     * fails with {@code "No key to store"}, while a repeated {@code login()}
+     * re-reads the ticket cache and falls back to the keytab.
+     *
+     * <p>With {@code useTicketCache=false} (the Cloudera Manager default for
+     * plugins, and {@code rangeradmin_jaas.conf}), a repeated {@code login()} on
+     * the same {@link LoginContext} returns the TGT from the first login without
+     * contacting the KDC, so a full {@code logout(); login()} is required.
      */
     @Override
     protected boolean useKeytabRelogin() {
-        return optionUseKeyTab;
+        return optionUseKeyTab && optionUseTicketCache;
     }
 
     private boolean getBooleanOption(String optionName) {
