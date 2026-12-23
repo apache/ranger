@@ -49,7 +49,7 @@ public abstract class RangerAbstractPolicyItemEvaluator implements RangerPolicyI
     final int                       evalOrder;
 
     List<RangerConditionEvaluator> conditionEvaluators = Collections.emptyList();
-    RangerPolicyItem               withImpliedGrants;
+    volatile RangerPolicyItem      withImpliedGrants;
 
     RangerAbstractPolicyItemEvaluator(RangerServiceDef serviceDef, RangerPolicy policy, RangerPolicyItem policyItem, int policyItemType, int policyItemIndex, RangerPolicyEngineOptions options) {
         this.serviceDef      = serviceDef;
