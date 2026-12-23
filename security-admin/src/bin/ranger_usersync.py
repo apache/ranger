@@ -119,7 +119,7 @@ if service_entry:
 		init_variables()
 		jdk_options = get_jdk_options()
 		class_path = get_ranger_classpath()
-		java_class = 'org.apache.ranger.authentication.server.RangerUserSyncServer'
+		java_class = 'org.apache.ranger.usergroupsync.UserSyncService'
 		class_arguments = ''
 
 		dom = getDOMImplementation()
