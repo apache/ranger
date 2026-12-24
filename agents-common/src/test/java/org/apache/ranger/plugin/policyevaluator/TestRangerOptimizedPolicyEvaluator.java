@@ -55,45 +55,46 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class TestRangerOptimizedPolicyEvaluator {
     private static final String USER = "user1";
-    private static final String[] ACCESS_TYPES = {"select", "SELECT", "Select", "\u017Felect"}; // last one: equalsIgnoreCase() matches, toLowerCase() doesn't
+    private static final String[] OTHER_CASE_ACCESS_TYPES = {"SELECT", "Select", "\u017Felect"}; // access types in service-def are matched as is
 
     private final RangerServiceDef serviceDef = getHiveServiceDef();
 
     @Test
-    public void testAccessTypeCaseInDenyPolicy() {
-        for (String accessType : ACCESS_TYPES) {
-            RangerPolicyEngineImpl engine = createEngine(allowAllPolicy(), denyPolicy("select"));
-            for (int i = 0; i < 4; i++) {
-                RangerAccessResult result = engine.evaluatePolicies(createRequest(accessType), RangerPolicy.POLICY_TYPE_ACCESS, null);
-                assertFalse(result.getIsAllowed(), accessType + ": evaluation #" + i);
-                assertEquals(2, result.getPolicyId(), accessType + ": evaluation #" + i);
-            }
+    public void testAllowPolicy() {
+        RangerPolicy allowPolicy = createPolicy(5, RangerPolicy.POLICY_TYPE_ACCESS, "database", "table", "column");
+        allowPolicy.getPolicyItems().add(initItem(new RangerPolicyItem(), "select"));
+        verifyAccess(createEngine(allowPolicy), "select", true, 5);
+        for (String accessType : OTHER_CASE_ACCESS_TYPES) {
+            verifyAccess(createEngine(allowPolicy), accessType, false, -1);
         }
     }
 
     @Test
-    public void testAccessTypeCaseWithImpliedGrants() {
-        for (String accessType : ACCESS_TYPES) {
-            RangerPolicyEngineImpl engine = createEngine(allowAllPolicy(), denyPolicy("all"));
-            for (int i = 0; i < 4; i++) {
-                assertFalse(engine.evaluatePolicies(createRequest(accessType), RangerPolicy.POLICY_TYPE_ACCESS, null).getIsAllowed(), accessType + ": evaluation #" + i);
+    public void testDenyPolicy() {
+        for (String denyAccessType : new String[] {"select", "all"}) {
+            verifyAccess(createEngine(allowAllPolicy(), denyPolicy(denyAccessType)), "select", false, 2);
+            for (String accessType : OTHER_CASE_ACCESS_TYPES) {
+                RangerPolicyEngineImpl engine = createEngine(allowAllPolicy(), denyPolicy(denyAccessType));
+                verifyAccess(engine, accessType, false, -1);
+                verifyAccess(engine, "select", false, 2);
+                verifyAccess(engine, accessType, false, -1);
             }
         }
+        verifyAccess(createEngine(allowAllPolicy(), denyPolicy("select")), "update", true, 1);
     }
 
     @Test
-    public void testAccessTypeCaseWithMultipleRequestedAccessTypes() {
+    public void testMultipleRequestedAccessTypes() {
         RangerPolicyEngineImpl engine = createEngine(allowAllPolicy(), denyPolicy("select"));
         for (int i = 0; i < 4; i++) {
-            RangerAccessRequestImpl request = createRequest("UPDATE");
-            RangerAccessRequestUtil.setAllRequestedAccessTypes(request.getContext(), new HashSet<>(Arrays.asList("SELECT", "UPDATE", "READ")));
-            RangerAccessRequestUtil.setAllRequestedAccessTypeGroups(request, new HashSet<>(Arrays.asList(Collections.singleton("SELECT"), Collections.singleton("UPDATE"), Collections.singleton("READ"))));
-            assertFalse(engine.evaluatePolicies(request, RangerPolicy.POLICY_TYPE_ACCESS, null).getIsAllowed(), "evaluation #" + i);
+            assertFalse(evaluateMultiple(engine, "select", "update", "read").getIsAllowed(), "evaluation #" + i);
+            assertFalse(evaluateMultiple(engine, "SELECT", "update", "read").getIsAllowed(), "evaluation #" + i);
+            assertTrue(evaluateMultiple(engine, "update", "read").getIsAllowed(), "evaluation #" + i);
         }
     }
 
     @Test
-    public void testAccessTypeCaseInDataMaskAndRowFilterPolicies() {
+    public void testDataMaskAndRowFilterPolicies() {
         RangerDataMaskPolicyItem maskItem = initItem(new RangerDataMaskPolicyItem(), "select");
         RangerRowFilterPolicyItem rowFilterItem = initItem(new RangerRowFilterPolicyItem(), "select");
 
@@ -105,38 +106,33 @@ public class TestRangerOptimizedPolicyEvaluator {
 
         maskPolicy.getDataMaskPolicyItems().add(maskItem);
         rowFilterPolicy.getRowFilterPolicyItems().add(rowFilterItem);
+        RangerPolicyEngineImpl engine = createEngine(allowAllPolicy(), maskPolicy, rowFilterPolicy);
 
-        for (String accessType : ACCESS_TYPES) {
-            RangerPolicyEngineImpl engine = createEngine(allowAllPolicy(), maskPolicy, rowFilterPolicy);
-            for (int i = 0; i < 4; i++) {
-                RangerAccessRequestImpl rowFilterRequest = createRequest(accessType);
-                rowFilterRequest.setResource(createResource("database", "table"));
-                assertTrue(engine.evaluatePolicies(createRequest(accessType), RangerPolicy.POLICY_TYPE_DATAMASK, null).isMaskEnabled(), accessType + ": evaluation #" + i);
-                assertTrue(engine.evaluatePolicies(rowFilterRequest, RangerPolicy.POLICY_TYPE_ROWFILTER, null).isRowFilterEnabled(), accessType + ": evaluation #" + i);
-            }
-        }
-    }
-
-    @Test
-    public void testAccessTypeCaseInAllowPolicy() {
-        for (String accessType : ACCESS_TYPES) {
-            RangerPolicy allowPolicy = createPolicy(5, RangerPolicy.POLICY_TYPE_ACCESS, "database", "table", "column");
-            allowPolicy.getPolicyItems().add(initItem(new RangerPolicyItem(), "select"));
-            RangerPolicyEngineImpl engine = createEngine(allowPolicy);
-            for (int i = 0; i < 4; i++) {
-                RangerAccessResult result = engine.evaluatePolicies(createRequest(accessType), RangerPolicy.POLICY_TYPE_ACCESS, null);
-                assertTrue(result.getIsAllowed(), accessType + ": evaluation #" + i);
-                assertEquals(5, result.getPolicyId(), accessType + ": evaluation #" + i);
-            }
-        }
-    }
-
-    @Test
-    public void testNonMatchingAccessType() {
-        RangerPolicyEngineImpl engine = createEngine(allowAllPolicy(), denyPolicy("select"));
         for (int i = 0; i < 4; i++) {
-            assertTrue(engine.evaluatePolicies(createRequest("update"), RangerPolicy.POLICY_TYPE_ACCESS, null).getIsAllowed(), "evaluation #" + i);
+            RangerAccessRequestImpl rowFilterRequest = createRequest("select");
+            rowFilterRequest.setResource(createResource("database", "table"));
+            assertTrue(engine.evaluatePolicies(createRequest("select"), RangerPolicy.POLICY_TYPE_DATAMASK, null).isMaskEnabled(), "evaluation #" + i);
+            assertTrue(engine.evaluatePolicies(rowFilterRequest, RangerPolicy.POLICY_TYPE_ROWFILTER, null).isRowFilterEnabled(), "evaluation #" + i);
         }
+    }
+
+    private void verifyAccess(RangerPolicyEngineImpl engine, String accessType, boolean isAllowed, long policyId) {
+        for (int i = 0; i < 4; i++) {
+            RangerAccessResult result = engine.evaluatePolicies(createRequest(accessType), RangerPolicy.POLICY_TYPE_ACCESS, null);
+            assertEquals(isAllowed, result.getIsAllowed(), accessType + ": evaluation #" + i);
+            assertEquals(policyId, result.getPolicyId(), accessType + ": evaluation #" + i);
+        }
+    }
+
+    private RangerAccessResult evaluateMultiple(RangerPolicyEngineImpl engine, String... accessTypes) {
+        RangerAccessRequestImpl request = createRequest(accessTypes[0]);
+        Set<Set<String>> groups = new HashSet<>();
+        for (String accessType : accessTypes) {
+            groups.add(Collections.singleton(accessType));
+        }
+        RangerAccessRequestUtil.setAllRequestedAccessTypes(request.getContext(), new HashSet<>(Arrays.asList(accessTypes)));
+        RangerAccessRequestUtil.setAllRequestedAccessTypeGroups(request, groups);
+        return engine.evaluatePolicies(request, RangerPolicy.POLICY_TYPE_ACCESS, null);
     }
 
     private static RangerServiceDef getHiveServiceDef() {

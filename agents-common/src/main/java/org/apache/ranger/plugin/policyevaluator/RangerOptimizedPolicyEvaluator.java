@@ -40,7 +40,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 
 public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator {
     private static final Logger LOG = LoggerFactory.getLogger(RangerOptimizedPolicyEvaluator.class);
@@ -64,7 +63,7 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
     private Set<String> roles        = RangerBaseModelObject.nullSafeSet(null);
     private Set<String> groups       = RangerBaseModelObject.nullSafeSet(null);
     private Set<String> users        = RangerBaseModelObject.nullSafeSet(null);
-    private Set<String> accessPerms  = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    private Set<String> accessPerms  = RangerBaseModelObject.nullSafeSet(null);
     private boolean     delegateAdmin;
     private boolean     hasAllPerms;
     private boolean     hasPublicGroup;
@@ -223,15 +222,11 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
                 if (hasAllPerms || request.isAccessTypeAny()) {
                     ret = true;
                 } else {
-                    ret = hasAccessType(request.getAccessType());
+                    ret = accessPerms.contains(request.getAccessType());
 
                     if (!ret) {
-                        for (String requestedAccess : RangerAccessRequestUtil.getAllRequestedAccessTypes(request)) {
-                            if (hasAccessType(requestedAccess)) {
-                                ret = true;
-                                break;
-                            }
-                        }
+                        Set<String> allRequestedAccesses = RangerAccessRequestUtil.getAllRequestedAccessTypes(request);
+                        ret = CollectionUtils.containsAny(accessPerms, allRequestedAccesses);
                     }
 
                     if (!ret) {
@@ -280,7 +275,7 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
                     ret = true;
                 } else {
                     boolean isAccessTypeAny = StringUtils.isEmpty(accessType) || StringUtils.equals(accessType, RangerPolicyEngine.ANY_ACCESS);
-                    ret = isAccessTypeAny || hasAccessType(accessType);
+                    ret = isAccessTypeAny || accessPerms.contains(accessType);
 
                     if (!ret) {
                         if (StringUtils.equals(accessType, RangerPolicyEngine.ADMIN_ACCESS)) {
@@ -308,14 +303,14 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
         return coll;
     }
 
-    private static void addAccessType(Set<String> accessTypes, String accessType) {
-        if (accessType != null) {
-            accessTypes.add(accessType);
+    private static Set<String> add(Set<String> coll, String value) {
+        if (CollectionUtils.isEmpty(coll)) {
+            coll = new HashSet<>();
         }
-    }
 
-    private boolean hasAccessType(String accessType) {
-        return accessType != null && accessPerms.contains(accessType);
+        coll.add(value);
+
+        return coll;
     }
 
     private void preprocessPolicyItems(List<? extends RangerPolicy.RangerPolicyItem> policyItems) {
@@ -327,7 +322,7 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
 
                 for (RangerPolicy.RangerPolicyItemAccess policyItemAccess : policyItemAccesses) {
                     if (policyItemAccess.getIsAllowed()) {
-                        addAccessType(accessPerms, policyItemAccess.getType());
+                        accessPerms = add(accessPerms, policyItemAccess.getType());
                     }
                 }
 
@@ -348,7 +343,7 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
         } else {
             List<RangerServiceDef.RangerAccessTypeDef> serviceAccessTypes = getServiceDef().getAccessTypes();
             for (RangerServiceDef.RangerAccessTypeDef serviceAccessType : serviceAccessTypes) {
-                if (!hasAccessType(serviceAccessType.getName())) {
+                if (!accessPerms.contains(serviceAccessType.getName())) {
                     result = false;
                     break;
                 }
@@ -363,7 +358,7 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
     private boolean checkIfAllEvaluatorsInitialized() {
         if (!hasAllEvaluatorsInitialized) {
             // multiple request threads can get here at the same time; hence collect in a local set, instead of updating accessPerms
-            Set<String> accessTypes = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            Set<String> accessTypes = new HashSet<>();
 
             boolean isInitialized = checkIfWithImpliedGrantsInitialized(getAllowEvaluators(), accessTypes) &&
                     checkIfWithImpliedGrantsInitialized(getAllowExceptionEvaluators(), accessTypes) &&
@@ -374,8 +369,9 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
 
             if (isInitialized) {
                 accessTypes.addAll(accessPerms);
-                accessPerms = accessTypes;
-                hasAllEvaluatorsInitialized = true;
+
+                accessPerms                 = accessTypes;
+                hasAllEvaluatorsInitialized = true; // volatile; must be set after accessPerms
             }
         }
         return hasAllEvaluatorsInitialized;
@@ -390,7 +386,7 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
             } else {
                 for (RangerPolicy.RangerPolicyItemAccess access : evaluator.getWithImpliedGrants().getAccesses()) {
                     if (access.getIsAllowed()) {
-                        addAccessType(accessTypes, access.getType());
+                        accessTypes.add(access.getType());
                     }
                 }
             }
