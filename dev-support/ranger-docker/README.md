@@ -99,8 +99,9 @@ docker compose --profile ${AUDIT_DESTINATIONS} -f docker-compose.ranger.yml -f d
 # Ranger Admin can be accessed at http://localhost:6080 (admin/rangerR0cks!)
 ~~~
 
-#### Kafka client authentication for the audit pipeline and tagsync
-See [README-KAFKA-CLIENT-AUTH.md](README-KAFKA-CLIENT-AUTH.md) for the supported mechanisms (GSSAPI by default, OAUTHBEARER used here) and how this setup exercises them.
+#### Authentication
+See [README-AUTHN.md](README-AUTHN.md) for Kafka client authentication in the audit pipeline and tagsync (GSSAPI by default, OAUTHBEARER used here),
+and for JWT bearer-token authentication to Ranger Admin and Ranger PDP REST APIs, including how to get a test token in this setup.
 
 #### Bring up local LDAP for UserSync testing (optional)
 
