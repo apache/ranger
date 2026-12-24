@@ -225,10 +225,7 @@ public abstract class AbstractKerberosUser implements KerberosUser {
     /**
      * Whether {@link #performRelogin()} should renew from keytab in place (no
      * {@code logout()} first). Default {@code false};
-     * {@link KerberosJAASConfigUser} returns {@code true} when JAAS
-     * {@code useKeyTab} is enabled. Gated on keytab capability, not on
-     * {@code useTicketCache}, because only keytab principals can safely skip
-     * logout.
+     * see {@link KerberosJAASConfigUser#useKeytabRelogin()}.
      *
      * @return {@code true} to use in-place keytab relogin
      */

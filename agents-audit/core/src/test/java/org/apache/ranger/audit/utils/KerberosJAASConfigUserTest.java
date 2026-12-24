@@ -33,8 +33,10 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 /**
@@ -127,5 +129,44 @@ class KerberosJAASConfigUserTest {
         KerberosJAASConfigUser user = new KerberosJAASConfigUser(null, config);
 
         assertThrows(LoginException.class, () -> user.createLoginContext(subject));
+    }
+
+    @Test
+    void testUseKeytabRelogin_FalseWhenTicketCacheNotEnabled() {
+        when(config.getAppConfigurationEntry(CONFIG_NAME)).thenReturn(buildEntries("true", null));
+
+        KerberosJAASConfigUser user = new KerberosJAASConfigUser(CONFIG_NAME, config);
+
+        assertFalse(user.useKeytabRelogin());
+    }
+
+    @Test
+    void testUseKeytabRelogin_FalseWhenTicketCacheDisabled() {
+        when(config.getAppConfigurationEntry(CONFIG_NAME)).thenReturn(buildEntries("true", "false"));
+
+        KerberosJAASConfigUser user = new KerberosJAASConfigUser(CONFIG_NAME, config);
+
+        assertFalse(user.useKeytabRelogin());
+    }
+
+    @Test
+    void testUseKeytabRelogin_TrueWhenKeyTabAndTicketCacheEnabled() {
+        when(config.getAppConfigurationEntry(CONFIG_NAME)).thenReturn(buildEntries("true", "true"));
+
+        KerberosJAASConfigUser user = new KerberosJAASConfigUser(CONFIG_NAME, config);
+
+        assertTrue(user.useKeytabRelogin());
+    }
+
+    private static AppConfigurationEntry[] buildEntries(String useKeyTab, String useTicketCache) {
+        Map<String, Object> options = new HashMap<>();
+
+        options.put("useKeyTab", useKeyTab);
+
+        if (useTicketCache != null) {
+            options.put("useTicketCache", useTicketCache);
+        }
+
+        return new AppConfigurationEntry[] {new AppConfigurationEntry("com.sun.security.auth.module.Krb5LoginModule", AppConfigurationEntry.LoginModuleControlFlag.REQUIRED, options)};
     }
 }
