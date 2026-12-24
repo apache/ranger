@@ -69,7 +69,7 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
     private boolean     hasPublicGroup;
     private boolean     hasCurrentUser;
     private boolean     hasResourceOwner;
-    private boolean     hasAllEvaluatorsInitialized;
+    private volatile boolean hasAllEvaluatorsInitialized;
 
     @Override
     public void init(RangerPolicy policy, RangerServiceDef serviceDef, RangerPolicyEngineOptions options) {
@@ -357,17 +357,27 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
 
     private boolean checkIfAllEvaluatorsInitialized() {
         if (!hasAllEvaluatorsInitialized) {
-            hasAllEvaluatorsInitialized = checkIfWithImpliedGrantsInitialized(getAllowEvaluators()) &&
-                    checkIfWithImpliedGrantsInitialized(getAllowExceptionEvaluators()) &&
-                    checkIfWithImpliedGrantsInitialized(getDenyEvaluators()) &&
-                    checkIfWithImpliedGrantsInitialized(getDenyExceptionEvaluators()) &&
-                    checkIfWithImpliedGrantsInitialized(getDataMaskEvaluators()) &&
-                    checkIfWithImpliedGrantsInitialized(getRowFilterEvaluators());
+            // multiple request threads can get here at the same time; hence collect in a local set, instead of updating accessPerms
+            Set<String> accessTypes = new HashSet<>();
+
+            boolean isInitialized = checkIfWithImpliedGrantsInitialized(getAllowEvaluators(), accessTypes) &&
+                    checkIfWithImpliedGrantsInitialized(getAllowExceptionEvaluators(), accessTypes) &&
+                    checkIfWithImpliedGrantsInitialized(getDenyEvaluators(), accessTypes) &&
+                    checkIfWithImpliedGrantsInitialized(getDenyExceptionEvaluators(), accessTypes) &&
+                    checkIfWithImpliedGrantsInitialized(getDataMaskEvaluators(), accessTypes) &&
+                    checkIfWithImpliedGrantsInitialized(getRowFilterEvaluators(), accessTypes);
+
+            if (isInitialized) {
+                accessTypes.addAll(accessPerms);
+
+                accessPerms                 = accessTypes;
+                hasAllEvaluatorsInitialized = true; // volatile; must be set after accessPerms
+            }
         }
         return hasAllEvaluatorsInitialized;
     }
 
-    private boolean checkIfWithImpliedGrantsInitialized(List<? extends RangerPolicyItemEvaluator> evaluators) {
+    private boolean checkIfWithImpliedGrantsInitialized(List<? extends RangerPolicyItemEvaluator> evaluators, Set<String> accessTypes) {
         boolean ret = true;
         for (RangerPolicyItemEvaluator evaluator : evaluators) {
             if (evaluator.getWithImpliedGrants() == null) {
@@ -376,11 +386,7 @@ public class RangerOptimizedPolicyEvaluator extends RangerDefaultPolicyEvaluator
             } else {
                 for (RangerPolicy.RangerPolicyItemAccess access : evaluator.getWithImpliedGrants().getAccesses()) {
                     if (access.getIsAllowed()) {
-                        if (CollectionUtils.isEmpty(accessPerms)) {
-                            accessPerms = new HashSet<>();
-                        }
-
-                        accessPerms.add(access.getType());
+                        accessTypes.add(access.getType());
                     }
                 }
             }
