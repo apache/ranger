@@ -42,7 +42,7 @@ if RANGER_USERSYNC_HOME is None:
 	RANGER_USERSYNC_HOME = os.getcwd()
 
 def check_output(query):
-	if os_name == "LINUX":
+	if os_name in ("LINUX", "DARWIN", "FREEBSD", "OPENBSD", "NETBSD"):
 		p = subprocess.Popen(shlex.split(query), stdout=subprocess.PIPE)
 	elif os_name == "WINDOWS":
 		p = subprocess.Popen(query, stdout=subprocess.PIPE, shell=True)
