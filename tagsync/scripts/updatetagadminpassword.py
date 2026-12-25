@@ -37,7 +37,7 @@ os_name = platform.system()
 os_name = os_name.upper()
 
 def check_output(query):
-	if os_name == "LINUX":
+	if os_name in ("LINUX", "DARWIN", "FREEBSD", "OPENBSD", "NETBSD"):
 		p = subprocess.Popen(shlex.split(query), stdout=subprocess.PIPE)
 	elif os_name == "WINDOWS":	
 		p = subprocess.Popen(query, stdout=subprocess.PIPE, shell=True)
