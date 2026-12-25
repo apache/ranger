@@ -207,14 +207,14 @@ public class XXResourceDao extends BaseDao<XXResource> {
         }
 
         try {
-            StringBuilder query       = new StringBuilder("SELECT obj FROM XXResource obj WHERE obj.assetId=" + assetId);
+            StringBuilder query       = new StringBuilder("SELECT obj FROM XXResource obj WHERE obj.assetId = :assetId");
             String        whereClause = makeWhereClauseForResourceType(resourceType);
 
             if (!whereClause.trim().isEmpty()) {
                 query.append(" and ( ").append(whereClause).append(" )");
             }
 
-            return getEntityManager().createQuery(query.toString(), tClass).getResultList();
+            return getEntityManager().createQuery(query.toString(), tClass).setParameter("assetId", assetId).getResultList();
         } catch (NoResultException e) {
             // ignore
         }
