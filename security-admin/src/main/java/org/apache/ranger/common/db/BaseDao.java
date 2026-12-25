@@ -19,6 +19,8 @@
 
 package org.apache.ranger.common.db;
 
+import java.util.regex.Pattern;
+
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ranger.authorization.hadoop.config.RangerAdminConfig;
 import org.apache.ranger.biz.RangerBizUtil;
@@ -279,7 +281,17 @@ public abstract class BaseDao<T> {
         return qry.getSingleResult();
     }
 
+    private static final Pattern SAFE_SQL_IDENTIFIER = Pattern.compile("^[A-Za-z0-9_]+$");
+
+    private static String validateSqlIdentifier(String identifier) {
+        if (identifier == null || !SAFE_SQL_IDENTIFIER.matcher(identifier).matches()) {
+            throw new IllegalArgumentException("Invalid SQL identifier: " + identifier);
+        }
+        return identifier;
+    }
+
     public void updateSequence(String seqName, long nextValue) {
+        validateSqlIdentifier(seqName);
         if (RangerBizUtil.getDBFlavor() == AppConstants.DB_FLAVOR_ORACLE) {
             String[] queries = {
                     "ALTER SEQUENCE " + seqName + " INCREMENT BY " + (nextValue - 1),
@@ -318,14 +330,12 @@ public abstract class BaseDao<T> {
             throw new NullPointerException("Required annotation `Table` not found");
         }
 
-        String tableName = table.name();
+        String tableName = validateSqlIdentifier(table.name());
 
-        try (PreparedStatement st = entityMgr.unwrap(Connection.class).prepareStatement("SET IDENTITY_INSERT  ?   ?")) {
-            st.setString(1, tableName);
-            st.setString(2, identityInsertStr);
+        try (PreparedStatement st = entityMgr.unwrap(Connection.class).prepareStatement("SET IDENTITY_INSERT " + tableName + " " + identityInsertStr)) {
             st.execute();
         } catch (SQLException e) {
-            logger.error("Error while settion identity_insert {}", identityInsertStr, e);
+            logger.error("Error while setting identity_insert {}", identityInsertStr, e);
         }
     }
 
@@ -333,10 +343,11 @@ public abstract class BaseDao<T> {
         Table table = tClass.getAnnotation(Table.class);
 
         if (table != null) {
-            String tableName    = table.name();
+            String tableName    = validateSqlIdentifier(table.name());
+            String safeParam    = validateSqlIdentifier(paramName);
             String updatedValue = tableName.contains(GDS_TABLES) ? "1" : "null";
-            String query        = "update " + tableName + " set " + paramName + "=" + updatedValue + " where " + paramName + "=" + oldID;
-            int    count        = getEntityManager().createNativeQuery(query).executeUpdate();
+            String query        = "update " + tableName + " set " + safeParam + "=" + updatedValue + " where " + safeParam + "=?1";
+            int    count        = getEntityManager().createNativeQuery(query).setParameter(1, oldID).executeUpdate();
 
             if (count > 0) {
                 logger.warn("{} records updated in table '{}' with: set {}={} where {}={}", count, tableName, paramName, updatedValue, paramName, oldID);
