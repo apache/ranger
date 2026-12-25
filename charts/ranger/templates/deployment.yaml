@@ -1,0 +1,215 @@
+{{- /*
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+*/ -}}
+{{- include "ranger.validate" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ranger.fullname" . }}
+  labels:
+    {{- include "ranger.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    {{- toYaml .Values.strategy | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "ranger.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        # Roll the pods when the rendered config or the Secrets change.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "ranger.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "ranger.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        # Fills the DB_PASSWORD placeholder in install.properties.tpl, leaving other $VARs
+        # (such as $PWD and $LOGFILE) for Ranger's own scripts to resolve at runtime.
+        - name: render-install-properties
+          image: {{ include "ranger.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              python3 - <<'PY'
+              import os
+              import re
+
+              ALLOWED = {"DB_PASSWORD"}
+
+              with open("/tpl/install.properties.tpl") as f:
+                  text = f.read()
+
+              text = re.sub(
+                  r"\$([A-Za-z_][A-Za-z0-9_]*)",
+                  lambda m: os.environ.get(m.group(1), "") if m.group(1) in ALLOWED else m.group(0),
+                  text,
+              )
+
+              with open("/rendered/ranger-admin-install.properties", "w") as f:
+                  f.write(text)
+              PY
+              # The image runs as the ranger user, which may differ from this container's user.
+              chmod 0644 /rendered/ranger-admin-install.properties
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ranger.dbSecretName" . }}
+                  key: DB_PASSWORD
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /tpl
+              readOnly: true
+            - name: rendered
+              mountPath: /rendered
+        {{- with .Values.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      containers:
+        - name: ranger-admin
+          image: {{ include "ranger.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.jvm.maxHeap }}
+          # Same entrypoint as the image. The image's script hardcodes the heap, and its -Xmx
+          # comes after JAVA_OPTS, so an environment variable cannot override it.
+          command:
+            - /bin/bash
+            - -c
+            - |
+              sed -i 's/^ranger_admin_max_heap_size=.*/ranger_admin_max_heap_size={{ .Values.jvm.maxHeap }}/' /opt/ranger/admin/ews/ranger-admin-services.sh \
+                || echo "WARN: could not set the Ranger heap, using the image default"
+              exec /bin/bash /home/ranger/scripts/ranger.sh
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 6080
+              protocol: TCP
+          env:
+            # The image's ranger.sh appends these to install.properties on first boot, so they must be set.
+            - name: RANGER_DB_USER
+              value: {{ .Values.database.user | quote }}
+            - name: RANGER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ranger.dbSecretName" . }}
+                  key: DB_PASSWORD
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ranger.dbSecretName" . }}
+                  key: DB_PASSWORD
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          # The image's ranger.sh starts the server even when first-boot setup fails, so the HTTP
+          # check alone can pass on a broken install. The startup probe also requires the
+          # .setupDone marker, which ranger.sh writes only after setup.sh succeeds.
+          startupProbe:
+            exec:
+              command:
+                - python3
+                - -c
+                - |
+                  import os, sys, urllib.request
+                  ok = os.path.exists("/opt/ranger/.setupDone") and urllib.request.urlopen("http://127.0.0.1:6080/login.jsp", timeout=4).status == 200
+                  sys.exit(0 if ok else 1)
+            {{- toYaml .Values.probes.startup | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /login.jsp
+              port: http
+            {{- toYaml .Values.probes.liveness | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /login.jsp
+              port: http
+            {{- toYaml .Values.probes.readiness | nindent 12 }}
+          volumeMounts:
+            # The image's ranger.sh copies this file to /opt/ranger/admin/install.properties on first boot.
+            - name: rendered
+              mountPath: /home/ranger/scripts/ranger-admin-install.properties
+              subPath: ranger-admin-install.properties
+              readOnly: true
+            {{- if not .Values.demoServices.enabled }}
+            - name: demo-services
+              mountPath: /home/ranger/scripts/create-ranger-services.py
+              subPath: create-ranger-services.py
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "ranger.fullname" . }}-config
+        - name: rendered
+          emptyDir: {}
+        {{- if not .Values.demoServices.enabled }}
+        - name: demo-services
+          configMap:
+            name: {{ include "ranger.fullname" . }}-demo-services
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

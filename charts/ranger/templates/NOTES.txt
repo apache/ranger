@@ -1,0 +1,42 @@
+{{- /*
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+*/ -}}
+Apache Ranger Admin {{ .Chart.AppVersion }} is deployed as release "{{ .Release.Name }}".
+
+In-cluster URL: http://{{ include "ranger.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+{{- if or .Values.externalUrl .Values.ingress.enabled (and .Values.httpRoute.enabled (first .Values.httpRoute.hostnames)) }}
+External URL:   {{ include "ranger.externalUrl" . }}
+{{- end }}
+
+The first boot runs the database schema migration, which can take several minutes. Follow it with:
+
+  kubectl -n {{ .Release.Namespace }} logs -f deploy/{{ include "ranger.fullname" . }} -c ranger-admin
+
+On Ranger 2.8 and 2.9, the initial "admin" (as well as usersync, tagsync and keyadmin) password is set to the database password (DB_PASSWORD from database.existingSecret or database.password). Change it in the UI immediately after the first login.
+
+Run the connection test with:
+
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if gt (int .Values.replicaCount) 1 }}
+
+replicaCount is {{ .Values.replicaCount }}. Ranger keeps UI sessions in pod memory, so configure session affinity on your ingress or service, as described in the README. Without it, users can see "session timed out" errors.
+{{- end }}
+{{- if .Values.demoServices.enabled }}
+
+WARNING: demoServices.enabled is true. The demo services use default passwords. Do not use this setting in production.
+{{- end }}

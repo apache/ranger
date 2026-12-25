@@ -1,0 +1,204 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Default values for the Apache Ranger Admin chart.
+#
+# Keep environment-specific settings (image registry, database, hostnames,
+# cloud role annotations, extra objects) in an overlay file that is passed
+# with -f, rather than editing this file:
+#
+#   helm upgrade --install ranger <chart> -f values-myenv.yaml
+#
+# Passwords are never required in this file. Use existingSecret references.
+
+# -- Overrides the chart name used in resource names.
+nameOverride: ""
+# -- Overrides the full resource name. Use it when the release name must not appear in the names.
+fullnameOverride: ""
+
+image:
+  # -- Image repository. The official image is published by the Apache Ranger project on Docker Hub.
+  repository: apache/ranger
+  # -- Image tag. Ranger 2.8.x and 2.9.x use the same startup contract, which this chart targets. See the README for the compatibility matrix.
+  tag: "2.8.0"
+  # -- Image digest, in the form sha256:... . When set, it is appended to the tag and pins the exact image.
+  digest: ""
+  # -- Image pull policy.
+  pullPolicy: IfNotPresent
+
+# -- Secrets used to pull the image from a private registry.
+imagePullSecrets: []
+
+# -- Number of Ranger Admin pods. Ranger keeps UI sessions in pod memory, so with more than one replica each browser must reach the same pod: enable cookie affinity on the ingress or HTTPRoute, or set service.sessionAffinity.
+replicaCount: 1
+
+# -- Deployment strategy. Recreate suits one replica, because first boot runs the schema migration and two pods must not run it at once. With replicaCount > 1 use RollingUpdate with maxUnavailable 0.
+strategy:
+  type: Recreate
+
+# -- Annotations added to the pods.
+podAnnotations: {}
+# -- Labels added to the pods.
+podLabels: {}
+
+# -- Pod-level security context.
+podSecurityContext: {}
+
+# -- Container-level security context, applied to the init and Ranger Admin containers.
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  # -- Service type.
+  type: ClusterIP
+  # -- Service port. It must match the port Ranger Admin listens on inside the container (6080).
+  port: 6080
+  # -- Annotations added to the Service.
+  annotations: {}
+  # -- Session affinity: None or ClientIP. ClientIP pins one caller IP to one pod. It helps in-cluster callers only, because browsers behind an ingress or gateway need cookie affinity there.
+  sessionAffinity: None
+  # -- Session affinity settings, used with sessionAffinity: ClientIP.
+  sessionAffinityConfig: {}
+
+ingress:
+  # -- Create an Ingress for the UI. Requires an ingress controller.
+  enabled: false
+  # -- IngressClass name, for example nginx. Empty uses the cluster default.
+  className: ""
+  # -- Annotations added to the Ingress. For ingress-nginx cookie affinity, use nginx.ingress.kubernetes.io/affinity: cookie.
+  annotations: {}
+  # -- Hosts served by the Ingress. Required when ingress.enabled is true. Each host gets a "/" path to the Ranger Service.
+  # @default -- `[]`
+  hosts: []
+  #  - host: ranger.example.com
+  # -- TLS settings for the Ingress.
+  # @default -- `[]`
+  tls: []
+  #  - secretName: ranger-tls
+  #    hosts:
+  #      - ranger.example.com
+
+httpRoute:
+  # -- Create a Gateway API HTTPRoute for the UI. Needs the Gateway API CRDs and a Gateway controller. Can be used with or instead of the Ingress.
+  enabled: false
+  # -- Annotations added to the HTTPRoute.
+  annotations: {}
+  # -- Gateways the route attaches to. Required when httpRoute.enabled is true.
+  # @default -- `[]`
+  parentRefs: []
+  #  - name: shared-gateway
+  #    namespace: gateway-system
+  #    sectionName: https
+  # -- Hostnames the route answers for. Optional in the Gateway API.
+  # @default -- `[]`
+  hostnames: []
+  #  - ranger.example.com
+
+# -- Public base URL of Ranger Admin, written to install.properties as policymgr_external_url and used in links and notifications. Empty derives it from the first ingress host (https when TLS is set), else from the first HTTPRoute hostname (https), else from the in-cluster Service.
+externalUrl: ""
+
+demoServices:
+  # -- Let the image create its demo services (dev_hdfs, dev_hive, ...) on first boot. They use default passwords. Keep this false outside a local test. When false, the chart replaces the image's create-ranger-services.py with a no-op.
+  enabled: false
+
+database:
+  # -- Database flavor: POSTGRES or MYSQL. The database and user must exist before the first boot.
+  flavor: POSTGRES
+  # -- Database host name.
+  host: ""
+  # -- Database port. Empty uses 5432 for POSTGRES and 3306 for MYSQL.
+  port: ""
+  # -- Database name.
+  name: ""
+  # -- Database user. The user needs to own the database, or hold CREATE on its schema, so that Ranger can run the schema migration on first boot.
+  user: ""
+  # -- Name of an existing Secret in the release namespace that holds the database password under the key DB_PASSWORD. Preferred over password.
+  existingSecret: ""
+  # -- Database password, stored in a chart-managed Secret. Use existingSecret in production, because this value ends up in the Helm release history.
+  password: ""
+  # -- Set to SeparateDBA when a DBA has already created the database and its schema objects, so that Ranger skips its own DBA steps. Empty keeps the default behavior.
+  setupMode: ""
+
+jvm:
+  # -- Maximum heap for Ranger Admin, such as 3g. Empty keeps the image default (1g). The 2.8 and 2.9 images hardcode this value in ranger-admin-services.sh, and the chart rewrites that line at container start. Keep resources.limits.memory well above this value.
+  maxHeap: ""
+
+# -- Resource requests and limits for the Ranger Admin container. Keep memory limits above jvm.maxHeap.
+resources:
+  requests:
+    cpu: 500m
+    memory: 2Gi
+  limits:
+    cpu: "2"
+    memory: 4Gi
+
+probes:
+  # -- Startup probe timings. The probe passes only after the first-boot setup has completed and the login page answers. 60 x 10s allows about 10 minutes.
+  startup:
+    periodSeconds: 10
+    failureThreshold: 60
+    timeoutSeconds: 5
+  # -- Liveness probe timings. It checks the login page.
+  liveness:
+    periodSeconds: 30
+    failureThreshold: 5
+    timeoutSeconds: 5
+  # -- Readiness probe timings. It checks the login page.
+  readiness:
+    periodSeconds: 10
+    failureThreshold: 3
+    timeoutSeconds: 5
+
+# -- Node selector for the pods.
+nodeSelector: {}
+
+# -- Tolerations for the pods.
+tolerations: []
+
+# -- Affinity rules for the pods.
+affinity: {}
+
+# -- Topology spread constraints for the pods. Useful with replicaCount > 1.
+topologySpreadConstraints: []
+
+podDisruptionBudget:
+  # -- Create a PodDisruptionBudget. Only useful with replicaCount > 1.
+  enabled: false
+  # -- Minimum available pods. Must be lower than replicaCount.
+  minAvailable: 1
+
+serviceAccount:
+  # -- Create a ServiceAccount for the pods.
+  create: true
+  # -- ServiceAccount name. Empty uses the release's full name.
+  name: ""
+  # -- Annotations for the ServiceAccount, such as a cloud identity role.
+  annotations: {}
+
+# -- Extra environment variables for the Ranger Admin container.
+extraEnv: []
+# -- Extra envFrom sources for the Ranger Admin container.
+extraEnvFrom: []
+# -- Extra volumes for the pods. Combine with extraVolumeMounts.
+extraVolumes: []
+# -- Extra volume mounts for the Ranger Admin container. A common use is mounting your own create-ranger-services.py over /home/ranger/scripts/create-ranger-services.py (with demoServices.enabled=true), or a full ranger-admin-site.xml over the one in the image.
+extraVolumeMounts: []
+# -- Extra init containers. They run after the install.properties render step.
+extraInitContainers: []
