@@ -55,6 +55,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputFilter;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
@@ -407,6 +409,7 @@ public class RangerKeyStore extends KeyStoreSpi {
                 }
 
                 try (DataInputStream dis = new DataInputStream(inputStream); ObjectInputStream ois = new ObjectInputStream(dis)) {
+                    ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("javax.crypto.SealedObject;[B;maxdepth=2;maxrefs=10;!*"));
                     sealedKey = (SealedObject) ois.readObject();
                 } catch (ClassNotFoundException cnfe) {
                     logger.error("ClassNotFoundException", cnfe);
@@ -1280,11 +1283,19 @@ public class RangerKeyStore extends KeyStoreSpi {
         }
 
         private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
-            byte[] metadataBuf = new byte[in.readInt()];
+            int metadataLen = in.readInt();
+            if (metadataLen < 0 || metadataLen > 1024 * 1024) {
+                throw new InvalidObjectException("Invalid metadata length: " + metadataLen);
+            }
+            byte[] metadataBuf = new byte[metadataLen];
 
             in.readFully(metadataBuf);
 
-            byte[] keybyteBuf = new byte[in.readInt()];
+            int keybyteLen = in.readInt();
+            if (keybyteLen < 0 || keybyteLen > 1024 * 1024) {
+                throw new InvalidObjectException("Invalid key byte length: " + keybyteLen);
+            }
+            byte[] keybyteBuf = new byte[keybyteLen];
 
             in.readFully(keybyteBuf);
 
