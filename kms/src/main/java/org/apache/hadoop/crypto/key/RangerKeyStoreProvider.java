@@ -35,6 +35,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.spec.SecretKeySpec;
 
 import java.io.IOException;
+import java.io.InvalidObjectException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
@@ -790,7 +791,11 @@ public class RangerKeyStoreProvider extends KeyProvider {
         }
 
         private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
-            byte[] buf = new byte[in.readInt()];
+            int bufLen = in.readInt();
+            if (bufLen < 0 || bufLen > 1024 * 1024) {
+                throw new InvalidObjectException("Invalid metadata buffer length: " + bufLen);
+            }
+            byte[] buf = new byte[bufLen];
 
             in.readFully(buf);
             metadata = new Metadata(buf);
