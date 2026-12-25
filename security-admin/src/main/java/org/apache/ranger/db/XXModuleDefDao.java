@@ -17,6 +17,9 @@
 
 package org.apache.ranger.db;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.ranger.common.RangerCommonEnums;
 import org.apache.ranger.common.db.BaseDao;
@@ -31,6 +34,8 @@ import java.util.List;
 
 @Service
 public class XXModuleDefDao extends BaseDao<XXModuleDef> {
+    private static final Logger LOG = LoggerFactory.getLogger(XXModuleDefDao.class);
+
     public XXModuleDefDao(RangerDaoManagerBase daoManager) {
         super(daoManager);
     }
@@ -106,7 +111,7 @@ public class XXModuleDefDao extends BaseDao<XXModuleDef> {
             query += " x_user_module_perm userModulePermission";
             query += " WHERE";
             query += " moduleMaster.id = userModulePermission.module_id";
-            query += " AND userModulePermission.user_id = " + userId + ")";
+            query += " AND userModulePermission.user_id = ?1)";
             query += " AND ";
             query += " id NOT IN (SELECT DISTINCT";
             query += " gmp.module_id";
@@ -119,13 +124,15 @@ public class XXModuleDefDao extends BaseDao<XXModuleDef> {
             query += " xu.user_name = xpu.login_id";
             query += " AND xu.id = xgu.user_id";
             query += " AND xgu.p_group_id = gmp.group_id";
-            query += " AND xpu.id = " + userId + ")";
+            query += " AND xpu.id = ?2)";
 
             return getEntityManager()
                     .createNativeQuery(query)
+                    .setParameter(1, userId)
+                    .setParameter(2, userId)
                     .getResultList();
         } catch (Exception e) {
-            e.printStackTrace();
+            LOG.error("Error fetching accessible module URLs for userId={}", userId, e);
 
             return null;
         }
