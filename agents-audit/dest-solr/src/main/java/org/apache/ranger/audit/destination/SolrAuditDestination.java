@@ -240,10 +240,7 @@ public class SolrAuditDestination extends AuditDestination {
                         LOG.info("Connecting to solr cloud using zkHosts={}", zkHosts);
 
                         try {
-                            Krb5HttpClientBuilder krbBuild = new Krb5HttpClientBuilder();
-                            SolrHttpClientBuilder kb = krbBuild.getBuilder();
-
-                            HttpClientUtil.setHttpClientBuilder(kb);
+                            configureKerberosHttpClientIfNeeded();
 
                             final List<String>    zkhosts         = new ArrayList<>(Arrays.asList(zkHosts.split(",")));
                             final CloudSolrClient solrCloudClient = MiscUtil.executePrivilegedAction((PrivilegedExceptionAction<CloudSolrClient>) () -> new CloudSolrClient.Builder(zkhosts, Optional.empty()).build());
@@ -257,12 +254,9 @@ public class SolrAuditDestination extends AuditDestination {
                         }
                     } else if (solrURLs != null && !solrURLs.isEmpty()) {
                         try {
-                            Krb5HttpClientBuilder krbBuild = new Krb5HttpClientBuilder();
                             LOG.info("Connecting to Solr using URLs={}", solrURLs);
 
-                            SolrHttpClientBuilder kb = krbBuild.getBuilder();
-
-                            HttpClientUtil.setHttpClientBuilder(kb);
+                            configureKerberosHttpClientIfNeeded();
 
                             final List<String> solrUrls = solrURLs;
                             final LBHttpSolrClient lbSolrClient = MiscUtil.executePrivilegedAction((PrivilegedExceptionAction<LBHttpSolrClient>) () -> {
@@ -324,6 +318,24 @@ public class SolrAuditDestination extends AuditDestination {
         doc.setField("policyVersion", auditEvent.getPolicyVersion());
 
         return doc;
+    }
+
+    /**
+     * Sets up the solrj Kerberos (SPNEGO) HTTP client builder only when a JAAS login config is set.
+     * init() sets PROP_JAVA_SECURITY_AUTH_LOGIN_CONFIG for in-memory JAAS configs, so Kerberos setups keep
+     * the current behaviour. Without a JAAS config, Krb5HttpClientBuilder.getBuilder() returns the current
+     * builder unchanged, so skipping it changes nothing. Loading Krb5HttpClientBuilder needs the Jetty client
+     * library (its methods use Jetty types), which is not on every classpath; the nested class keeps it from
+     * being loaded unless Kerberos is used.
+     */
+    private static void configureKerberosHttpClientIfNeeded() {
+        if (System.getProperty(PROP_JAVA_SECURITY_AUTH_LOGIN_CONFIG) == null) {
+            LOG.info("{} is not set: not using Krb5HttpClientBuilder for Solr audit", PROP_JAVA_SECURITY_AUTH_LOGIN_CONFIG);
+
+            return;
+        }
+
+        KerberosHttpClientSetup.apply();
     }
 
     private void init() {
@@ -524,6 +536,18 @@ public class SolrAuditDestination extends AuditDestination {
             } catch (IOException excp) {
                 LOG.error("Error while closing file: [{}]", filename, excp);
             }
+        }
+    }
+
+    private static final class KerberosHttpClientSetup {
+        private KerberosHttpClientSetup() {
+        }
+
+        static void apply() {
+            Krb5HttpClientBuilder krbBuild = new Krb5HttpClientBuilder();
+            SolrHttpClientBuilder kb       = krbBuild.getBuilder();
+
+            HttpClientUtil.setHttpClientBuilder(kb);
         }
     }
 }
