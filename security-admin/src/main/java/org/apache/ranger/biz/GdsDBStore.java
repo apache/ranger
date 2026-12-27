@@ -22,6 +22,7 @@ package org.apache.ranger.biz;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
+import org.apache.ranger.authorization.utils.JsonUtils;
 import org.apache.ranger.biz.ServiceDBStore.REMOVE_REF_TYPE;
 import org.apache.ranger.common.GUIDUtil;
 import org.apache.ranger.common.MessageEnums;
@@ -133,6 +134,17 @@ public class GdsDBStore extends AbstractGdsStore {
 
     public static final String LABELS                                  = "labelCounts";
     public static final String KEYWORDS                                = "keywordCounts";
+
+    private static final String[] DATASET_SQL_SEARCH_PARAMS = {
+            SearchFilter.DATASET_ID, SearchFilter.DATASET_NAME, SearchFilter.DATASET_NAME_PARTIAL,
+            SearchFilter.DATA_SHARE_ID, SearchFilter.DATA_SHARE_NAME, SearchFilter.DATA_SHARE_NAME_PARTIAL,
+            SearchFilter.SERVICE_ID, SearchFilter.SERVICE_NAME, SearchFilter.SERVICE_NAME_PARTIAL,
+            SearchFilter.ZONE_ID, SearchFilter.ZONE_NAME, SearchFilter.ZONE_NAME_PARTIAL,
+            SearchFilter.PROJECT_ID, SearchFilter.PROJECT_NAME, SearchFilter.PROJECT_NAME_PARTIAL,
+            SearchFilter.CREATED_BY, SearchFilter.IS_ENABLED, SearchFilter.GUID,
+            SearchFilter.CREATE_TIME_START, SearchFilter.CREATE_TIME_END,
+            SearchFilter.UPDATE_TIME_START, SearchFilter.UPDATE_TIME_END
+    };
 
     private static final Set<Integer> SHARE_STATUS_AGR = new HashSet<>(Arrays.asList(GdsShareStatus.ACTIVE.ordinal(), GdsShareStatus.GRANTED.ordinal(), GdsShareStatus.REQUESTED.ordinal()));
 
@@ -1417,7 +1429,32 @@ public class GdsDBStore extends AbstractGdsStore {
         PList<RangerDataset>              datasets;
         Map<String, Map<String, Integer>> additionalInfo = null;
 
-        if (includeAdditionalInfo) {
+        if (canPageDatasetSummaryInDatabase(filter, includeAdditionalInfo)) {
+            // the summary APIs have always reported the true total (the full list was counted in memory),
+            // whatever the client sent for getCount, so the paged query must count too
+            filter.setGetCount(true);
+
+            RangerDatasetList   page     = datasetService.searchDatasets(filter);
+            List<RangerDataset> pageList = page.getList() != null ? page.getList() : Collections.emptyList();
+
+            if (includeAdditionalInfo) {
+                additionalInfo = buildAdditionalInfoFromLabelRows();
+            }
+
+            // searchResources() leaves paging details unset when the count is 0 and reports -1 when getCount=false;
+            // report the requested window and a usable total, as the in-memory paging did
+            long totalCount = page.getTotalCount() >= 0 ? page.getTotalCount() : (long) filter.getStartIndex() + pageList.size();
+
+            datasets = new PList<>(pageList, filter.getStartIndex(), filter.getMaxRows(), totalCount, pageList.size(), filter.getSortType(), filter.getSortBy());
+        } else if (canReadDatasetSummaryFromRows(filter)) {
+            List<DatasetRow> visibleRows = fetchVisibleDatasetRows(filter);
+
+            if (includeAdditionalInfo) {
+                additionalInfo = buildAdditionalInfoForRows(visibleRows);
+            }
+
+            datasets = getDatasetsPage(visibleRows, filter);
+        } else if (includeAdditionalInfo) {
             List<RangerDataset> datasetsMatchingCriteria = fetchDatasetsBySearchCriteria(filter);
             additionalInfo = buildAdditionalInfoForDatasets(datasetsMatchingCriteria);
             datasets       = applyPaginataionAndSorting(datasetsMatchingCriteria, filter);
@@ -1441,6 +1478,228 @@ public class GdsDBStore extends AbstractGdsStore {
             updateAdditionalInfo(KEYWORDS, dataset.getKeywords(), additionalInfo);
         }
         return additionalInfo;
+    }
+
+    private Map<String, Map<String, Integer>> buildAdditionalInfoFromLabelRows() {
+        Map<String, Map<String, Integer>> additionalInfo = new HashMap<>();
+        List<Object[]>                    rows           = daoMgr.getXXGdsDataset().getLabelsAndKeywords();
+
+        if (rows != null) {
+            for (Object[] row : rows) {
+                String labels   = row != null && row.length > 0 ? (String) row[0] : null;
+                String keywords = row != null && row.length > 1 ? (String) row[1] : null;
+
+                updateAdditionalInfo(LABELS, JsonUtils.jsonToListString(labels), additionalInfo);
+                updateAdditionalInfo(KEYWORDS, JsonUtils.jsonToListString(keywords), additionalInfo);
+            }
+        }
+
+        return additionalInfo;
+    }
+
+    /**
+     * Admin and audit callers see every dataset, so summary and enhanced summary can page in the database.
+     * Label, keyword, validity, and shared-with-me filters are applied in memory and still need the full set.
+     * The SQL search fields (name, data share, ...) are applied by the paged query itself, so they only matter for
+     * the enhanced summary: its label and keyword counts come from a query without those filters.
+     */
+    private boolean canPageDatasetSummaryInDatabase(SearchFilter filter, boolean includeAdditionalInfo) {
+        boolean ret = hasUnrestrictedDatasetAccess(filter);
+
+        if (ret && Boolean.parseBoolean(filter.getParam(SearchFilter.SHARED_WITH_ME))) {
+            ret = false;
+        }
+
+        if (ret && (StringUtils.isNotEmpty(filter.getParam(SearchFilter.VALIDITY_EXPIRY_START)) || StringUtils.isNotEmpty(filter.getParam(SearchFilter.VALIDITY_EXPIRY_END)))) {
+            ret = false;
+        }
+
+        if (ret && (StringUtils.isNotEmpty(filter.getParam(SearchFilter.DATASET_LABEL)) || hasFilterValues(filter.getMultiValueParam(SearchFilter.DATASET_LABEL)))) {
+            ret = false;
+        }
+
+        if (ret && (StringUtils.isNotEmpty(filter.getParam(SearchFilter.DATASET_KEYWORD)) || hasFilterValues(filter.getMultiValueParam(SearchFilter.DATASET_KEYWORD)))) {
+            ret = false;
+        }
+
+        if (ret && includeAdditionalInfo && hasDatasetSqlSearchParam(filter, false)) {
+            ret = false;
+        }
+
+        return ret;
+    }
+
+    /**
+     * Admin callers, and audit callers asking for a read permission, are allowed on every dataset without
+     * looking at its ACL; see RangerGdsValidator.hasPermission().
+     */
+    private boolean hasUnrestrictedDatasetAccess(SearchFilter filter) {
+        boolean ret = validationDBProvider.isAdminUser();
+
+        if (!ret && validationDBProvider.isAuditUser()) {
+            GdsPermission permission = getGdsPermissionFromFilter(filter);
+
+            ret = permission == GdsPermission.VIEW || permission == GdsPermission.LIST || permission == GdsPermission.AUDIT;
+        }
+
+        return ret;
+    }
+
+    /**
+     * Summary requests that cannot be paged in the database (callers filtered by dataset ACL, admin requests
+     * with in-memory filters) read thin rows from a named query instead of every full dataset. The named
+     * queries have no WHERE clause, so the thin read is only used when the request has nothing that the old
+     * SQL search applied, except for the partial dataset name, which is matched by a separate id query:
+     * - SQL search fields (exact name, data share, service, zone, project, created by, enabled, guid, times)
+     * - a label or keyword given as a single value (applied in SQL as well); multi-valued ones are matched in memory
+     * - both labels and keywords (SQL requires both, the in-memory match accepts either)
+     * - validity-expiry filtering, which needs the validity schedule that the thin rows do not carry
+     */
+    private boolean canReadDatasetSummaryFromRows(SearchFilter filter) {
+        return !hasDatasetSqlSearchParam(filter, true)
+                && StringUtils.isEmpty(filter.getParam(SearchFilter.VALIDITY_EXPIRY_START))
+                && StringUtils.isEmpty(filter.getParam(SearchFilter.VALIDITY_EXPIRY_END))
+                && StringUtils.isEmpty(filter.getParam(SearchFilter.DATASET_LABEL))
+                && StringUtils.isEmpty(filter.getParam(SearchFilter.DATASET_KEYWORD))
+                && !(hasFilterValues(filter.getMultiValueParam(SearchFilter.DATASET_LABEL)) && hasFilterValues(filter.getMultiValueParam(SearchFilter.DATASET_KEYWORD)));
+    }
+
+    /**
+     * Reads the thin rows in the order the full read used (the database's own ordering of the requested sort
+     * field; descending is the reverse of ascending) and keeps those the caller may see.
+     */
+    private List<DatasetRow> fetchVisibleDatasetRows(SearchFilter filter) {
+        datasetService.normalizeSort(filter);
+
+        GdsPermission      gdsPermission  = getGdsPermissionFromFilter(filter);
+        boolean            unrestricted   = hasUnrestrictedDatasetAccess(filter);
+        boolean            isSharedWithMe = Boolean.parseBoolean(filter.getParam(SearchFilter.SHARED_WITH_ME));
+        boolean            descending     = "desc".equalsIgnoreCase(filter.getSortType());
+        String             userName       = bizUtil.getCurrentUserLoginId();
+        Collection<String> groups         = null;
+        Collection<String> roles          = null;
+
+        if (isSharedWithMe) {
+            groups = validationDBProvider.getGroupsForUser(userName);
+            roles  = validationDBProvider.getRolesForUserAndGroups(userName, groups);
+        }
+
+        // A partial name is matched by the database with the pattern the dataset search builds ("%" + lower-cased
+        // value + "%"), so wildcards, case and collation behave exactly as before; only the ids come back.
+        String    namePartial     = filter.getParam(SearchFilter.DATASET_NAME_PARTIAL);
+        Set<Long> idsMatchingName = namePartial != null ? daoMgr.getXXGdsDataset().findIdsByNameLike("%" + namePartial.trim().toLowerCase() + "%") : null;
+
+        List<Object[]>   rows = daoMgr.getXXGdsDataset().getDatasetRows(filter.getSortBy());
+        List<DatasetRow> ret  = new ArrayList<>();
+
+        for (int i = 0; i < rows.size(); i++) {
+            Object[] row      = rows.get(descending ? rows.size() - 1 - i : i);
+            Long     id       = (Long) row[0];
+            String   acl      = (String) row[1];
+            String   labels   = (String) row[2];
+            String   keywords = (String) row[3];
+
+            if ((idsMatchingName == null || idsMatchingName.contains(id)) && datasetService.isLabelOrKeywordMatch(filter, labels, keywords)) {
+                boolean visible;
+
+                if (isSharedWithMe) {
+                    visible = gdsPolicyAdminCache.isDatasetSharedWith(id, userName, groups, roles);
+                } else {
+                    // the ACL is not consulted for unrestricted callers, so it is not even parsed for them
+                    visible = validator.hasPermission(unrestricted ? null : JsonUtils.jsonToObject(acl, RangerGdsObjectACL.class), gdsPermission);
+                }
+
+                if (visible) {
+                    ret.add(new DatasetRow(id, labels, keywords));
+                }
+            }
+        }
+
+        return ret;
+    }
+
+    private static final class DatasetRow {
+        private final Long   id;
+        private final String labels;
+        private final String keywords;
+
+        private DatasetRow(Long id, String labels, String keywords) {
+            this.id       = id;
+            this.labels   = labels;
+            this.keywords = keywords;
+        }
+
+        private Long getId() {
+            return id;
+        }
+
+        private List<String> getLabels() {
+            return JsonUtils.jsonToListString(labels);
+        }
+
+        private List<String> getKeywords() {
+            return JsonUtils.jsonToListString(keywords);
+        }
+    }
+
+    private Map<String, Map<String, Integer>> buildAdditionalInfoForRows(List<DatasetRow> rows) {
+        Map<String, Map<String, Integer>> additionalInfo = new HashMap<>();
+
+        for (DatasetRow row : rows) {
+            updateAdditionalInfo(LABELS, row.getLabels(), additionalInfo);
+            updateAdditionalInfo(KEYWORDS, row.getKeywords(), additionalInfo);
+        }
+
+        return additionalInfo;
+    }
+
+    private PList<RangerDataset> getDatasetsPage(List<DatasetRow> rows, SearchFilter filter) {
+        int        startIndex = filter.getStartIndex();
+        int        maxRows    = filter.getMaxRows();
+        int        endIndex   = (int) Math.min((long) startIndex + maxRows, rows.size());
+        List<Long> pageIds    = new ArrayList<>();
+
+        for (int i = startIndex; i < endIndex; i++) {
+            pageIds.add(rows.get(i).getId());
+        }
+
+        List<RangerDataset> page = datasetService.getDatasets(pageIds);
+
+        return new PList<>(page, startIndex, maxRows, rows.size(), page.size(), filter.getSortType(), filter.getSortBy());
+    }
+
+    private boolean hasDatasetSqlSearchParam(SearchFilter filter, boolean ignoreNamePartial) {
+        boolean ret = false;
+
+        for (String name : DATASET_SQL_SEARCH_PARAMS) {
+            if (ignoreNamePartial && SearchFilter.DATASET_NAME_PARTIAL.equals(name)) {
+                continue;
+            }
+
+            if (StringUtils.isNotEmpty(filter.getParam(name))) {
+                ret = true;
+
+                break;
+            }
+        }
+
+        return ret;
+    }
+
+    private boolean hasFilterValues(Object[] values) {
+        boolean ret = false;
+
+        if (values != null) {
+            for (Object value : values) {
+                if (value != null && StringUtils.isNotEmpty(value.toString())) {
+                    ret = true;
+
+                    break;
+                }
+            }
+        }
+
+        return ret;
     }
 
     private void updateAdditionalInfo(String field, List<String> fieldValues, Map<String, Map<String, Integer>> additionalInfo) {

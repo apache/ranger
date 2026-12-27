@@ -270,6 +270,56 @@ public class TestRangerGdsDatasetService {
         assertNotNull(v);
     }
 
+    @Test
+    void test10_isLabelOrKeywordMatch_matchesEverythingWithoutFilters_andAppliesLabelFilter() {
+        String labels   = JsonUtils.listToJson(Arrays.asList("finance", "pii"));
+        String keywords = JsonUtils.listToJson(Collections.singletonList("q4"));
+
+        assertEquals(true, svc.isLabelOrKeywordMatch(new SearchFilter(), labels, keywords));
+
+        SearchFilter labelFilter = new SearchFilter();
+        labelFilter.setParam(SearchFilter.DATASET_LABEL_MATCH_TYPE, SearchField.SEARCH_TYPE.FULL.name());
+        labelFilter.setMultiValueParam(SearchFilter.DATASET_LABEL, new Object[] {"FINANCE"});
+        assertEquals(true, svc.isLabelOrKeywordMatch(labelFilter, labels, keywords));
+
+        labelFilter.setMultiValueParam(SearchFilter.DATASET_LABEL, new Object[] {"fin"});
+        assertEquals(false, svc.isLabelOrKeywordMatch(labelFilter, labels, keywords)); // full match, not partial
+        assertEquals(false, svc.isLabelOrKeywordMatch(labelFilter, null, null));
+    }
+
+    @Test
+    void test11_getDatasets_keepsOrderAndSkipsDeleted() {
+        RangerGdsDatasetService s = createServiceWithDeps();
+
+        XXGdsDataset first = new XXGdsDataset();
+        first.setId(3L);
+        first.setName("third");
+
+        XXGdsDataset second = new XXGdsDataset();
+        second.setId(1L);
+        second.setName("first");
+
+        when(entityDao.getById(3L)).thenReturn(first);
+        when(entityDao.getById(2L)).thenReturn(null); // deleted since the ids were read
+        when(entityDao.getById(1L)).thenReturn(second);
+
+        List<RangerDataset> out = s.getDatasets(Arrays.asList(3L, 2L, 1L));
+
+        assertEquals(2, out.size());
+        assertEquals("third", out.get(0).getName());
+        assertEquals("first", out.get(1).getName());
+    }
+
+    @Test
+    void test12_normalizeSort_resolvesSortThroughTheSearchUtil() {
+        RangerGdsDatasetService s = createServiceWithDeps();
+        SearchFilter            f = new SearchFilter();
+
+        s.normalizeSort(f);
+
+        org.mockito.Mockito.verify(searchUtil).constructSortClause(eq(f), any(List.class));
+    }
+
     private RangerGdsDatasetService createServiceWithDeps() {
         RangerGdsDatasetService s = new RangerGdsDatasetService();
         s.searchUtil    = searchUtil;

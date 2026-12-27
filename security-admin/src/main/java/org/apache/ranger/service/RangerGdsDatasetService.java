@@ -40,6 +40,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -51,7 +52,6 @@ import java.util.stream.Collectors;
 @Scope("singleton")
 public class RangerGdsDatasetService extends RangerGdsBaseModelService<XXGdsDataset, RangerDataset> {
     private static final Logger LOG = LoggerFactory.getLogger(RangerGdsDatasetService.class);
-
     @Autowired
     GUIDUtil guidUtil;
 
@@ -230,22 +230,64 @@ public class RangerGdsDatasetService extends RangerGdsBaseModelService<XXGdsData
             String      labelMatchType   = filter.getParam(SearchFilter.DATASET_LABEL_MATCH_TYPE);
             String      keywordMatchType = filter.getParam(SearchFilter.DATASET_KEYWORD_MATCH_TYPE);
             for (XXGdsDataset dataset : datasets) {
-                boolean isLabelOrKeywordMatch = CollectionUtils.isEmpty(searchLabels) && CollectionUtils.isEmpty(searchKeywords);
-                if (!isLabelOrKeywordMatch) {
-                    isLabelOrKeywordMatch = isAnyMatch(labelMatchType, JsonUtils.jsonToSetString(dataset.getLabels()), searchLabels);
-                }
-
-                if (!isLabelOrKeywordMatch) {
-                    isLabelOrKeywordMatch = isAnyMatch(keywordMatchType, JsonUtils.jsonToSetString(dataset.getKeywords()), searchKeywords);
-                }
-
-                if (isLabelOrKeywordMatch) {
+                if (isLabelOrKeywordMatch(dataset.getLabels(), dataset.getKeywords(), searchLabels, searchKeywords, labelMatchType, keywordMatchType)) {
                     ret.getList().add(getPopulatedViewObject(dataset));
                 }
             }
         }
 
         LOG.debug("<== searchDatasets({}): ret={}", filter, ret);
+
+        return ret;
+    }
+
+    /**
+     * Resolves sortBy/sortType of the filter to their canonical values (name of a sort field, "asc"/"desc"),
+     * applying the defaults, exactly as searchDatasets() does when it builds its ORDER BY clause.
+     */
+    public void normalizeSort(SearchFilter filter) {
+        searchUtil.constructSortClause(filter, sortFields);
+    }
+
+    /**
+     * In-memory counterpart of the label/keyword matching done by searchDatasets(); no database access.
+     */
+    public boolean isLabelOrKeywordMatch(SearchFilter filter, String labels, String keywords) {
+        return isLabelOrKeywordMatch(labels, keywords,
+                extractFilterValues(SearchFilter.DATASET_LABEL, filter),
+                extractFilterValues(SearchFilter.DATASET_KEYWORD, filter),
+                filter.getParam(SearchFilter.DATASET_LABEL_MATCH_TYPE),
+                filter.getParam(SearchFilter.DATASET_KEYWORD_MATCH_TYPE));
+    }
+
+    /**
+     * Loads the view objects for the given dataset ids, in the order given. Datasets deleted since the ids were
+     * read are skipped.
+     */
+    public List<RangerDataset> getDatasets(List<Long> ids) {
+        List<RangerDataset> ret = new ArrayList<>();
+
+        for (Long id : ids) {
+            XXGdsDataset dataset = getDao().getById(id);
+
+            if (dataset != null) {
+                ret.add(getPopulatedViewObject(dataset));
+            }
+        }
+
+        return ret;
+    }
+
+    private boolean isLabelOrKeywordMatch(String labels, String keywords, Set<String> searchLabels, Set<String> searchKeywords, String labelMatchType, String keywordMatchType) {
+        boolean ret = CollectionUtils.isEmpty(searchLabels) && CollectionUtils.isEmpty(searchKeywords);
+
+        if (!ret) {
+            ret = isAnyMatch(labelMatchType, JsonUtils.jsonToSetString(labels), searchLabels);
+        }
+
+        if (!ret) {
+            ret = isAnyMatch(keywordMatchType, JsonUtils.jsonToSetString(keywords), searchKeywords);
+        }
 
         return ret;
     }
