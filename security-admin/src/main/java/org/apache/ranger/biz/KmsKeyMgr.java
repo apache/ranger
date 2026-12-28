@@ -289,7 +289,7 @@ public class KmsKeyMgr {
                     logger.debug("Roll RESPONSE: [{}]", response.getStatus());
 
                     if (response.getStatus() == Response.Status.OK.getStatusCode()) {
-                        ret = JsonUtils.jsonToObject(response.readEntity(String.class), VXKmsKey.class);
+                        ret = getKeyFromUri(providers[i], vXKey.getName(), isKerberos, provider);
                     } else {
                         String errorResponse = response.readEntity(String.class);
                         logger.error("Roll Key failed with status [{}], error response: [{}]", response.getStatus(), errorResponse);
