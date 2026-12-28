@@ -97,4 +97,5 @@
   <suppress files="PatchForAtlasResourceLabelUpdate_J10071" checks="TypeName"/>
   <suppress files="PatchForPolarisServiceDefDisplayNameUpdate_J10072" checks="TypeName"/>
   <suppress files="PatchForKmsServiceDefUpdate_J10074" checks="TypeName"/>
+  <suppress files="PatchForSchemaRegistryServiceDefUpdate_J10075" checks="TypeName"/>
 </suppressions>
