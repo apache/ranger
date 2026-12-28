@@ -1784,8 +1784,7 @@ before allow rules, so a deny on the <code>salary</code> column overrides the al
 beeline<span class="w"> </span>-u<span class="w"> </span><span class="s2">"jdbc:hive2://localhost:10000/default;principal=hive/ranger-hive.rangernw@EXAMPLE.COM"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="s2">"SELECT name, salary FROM employees"</span><span class="w">  </span><span class="c1"># denied</span>
 </code></pre></div>
-<p>The second query is denied. Beeline only reports <code>does not have [SELECT] privilege on
-[default/employees/*]</code>; <strong>Audits → Access</strong> is where you see that the resource was
+<p>The second query is denied. Beeline only reports <code>does not have [SELECT] privilege on [default/employees/*]</code>; <strong>Audits → Access</strong> is where you see that the resource was
 <code>default/employees/salary</code> and that the id of <code>employees - no salary</code> is the policy that made the
 decision. The evaluation order (deny, deny exceptions, allow, allow exceptions)
 is explained in <a href="../../arch/policy-model/">Policy model</a>. Instead of denying the column you could also
