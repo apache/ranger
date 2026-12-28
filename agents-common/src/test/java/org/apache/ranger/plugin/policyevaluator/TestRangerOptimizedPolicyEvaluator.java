@@ -62,7 +62,7 @@ public class TestRangerOptimizedPolicyEvaluator {
     @Test
     public void testAllowPolicy() {
         RangerPolicy allowPolicy = createPolicy(5, RangerPolicy.POLICY_TYPE_ACCESS, "database", "table", "column");
-        allowPolicy.getPolicyItems().add(initItem(new RangerPolicyItem(), "select"));
+        allowPolicy.addPolicyItem(initItem(new RangerPolicyItem(), "select"));
         verifyAccess(createEngine(allowPolicy), "select", true, 5);
         for (String accessType : OTHER_CASE_ACCESS_TYPES) {
             verifyAccess(createEngine(allowPolicy), accessType, false, -1);
@@ -104,8 +104,8 @@ public class TestRangerOptimizedPolicyEvaluator {
         RangerPolicy maskPolicy = createPolicy(3, RangerPolicy.POLICY_TYPE_DATAMASK, "database", "table", "column");
         RangerPolicy rowFilterPolicy = createPolicy(4, RangerPolicy.POLICY_TYPE_ROWFILTER, "database", "table");
 
-        maskPolicy.getDataMaskPolicyItems().add(maskItem);
-        rowFilterPolicy.getRowFilterPolicyItems().add(rowFilterItem);
+        maskPolicy.addDataMaskPolicyItem(maskItem);
+        rowFilterPolicy.addRowFilterPolicyItem(rowFilterItem);
         RangerPolicyEngineImpl engine = createEngine(allowAllPolicy(), maskPolicy, rowFilterPolicy);
 
         for (int i = 0; i < 4; i++) {
@@ -155,13 +155,13 @@ public class TestRangerOptimizedPolicyEvaluator {
 
     private RangerPolicy allowAllPolicy() {
         RangerPolicy ret = createPolicy(1, RangerPolicy.POLICY_TYPE_ACCESS, "database", "table", "column");
-        ret.getPolicyItems().add(initItem(new RangerPolicyItem(), serviceDef.getAccessTypes().stream().map(RangerServiceDef.RangerAccessTypeDef::getName).toArray(String[]::new)));
+        ret.addPolicyItem(initItem(new RangerPolicyItem(), serviceDef.getAccessTypes().stream().map(RangerServiceDef.RangerAccessTypeDef::getName).toArray(String[]::new)));
         return ret;
     }
 
     private RangerPolicy denyPolicy(String accessType) {
         RangerPolicy ret = createPolicy(2, RangerPolicy.POLICY_TYPE_ACCESS, "database", "table", "column");
-        ret.getDenyPolicyItems().add(initItem(new RangerPolicyItem(), accessType));
+        ret.addDenyPolicyItem(initItem(new RangerPolicyItem(), accessType));
         return ret;
     }
 
