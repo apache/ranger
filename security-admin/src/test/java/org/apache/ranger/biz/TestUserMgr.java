@@ -74,6 +74,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -1917,6 +1918,97 @@ public class TestUserMgr {
         Assertions.assertFalse(profile.getUserRoleList().contains(RangerConstants.ROLE_USER));
 
         destroySession();
+    }
+
+    @Test
+    public void testMapXXPortalUserToVXPortalUser_HeaderRolesOverrideOwnProfileRolesAndModules() {
+        XXPortalUser user = headerAuthAdminSession();
+
+        XXPortalUserRole userRole = new XXPortalUserRole();
+        userRole.setUserRole(RangerConstants.ROLE_USER);
+
+        XXPortalUserRoleDao roleDao      = Mockito.mock(XXPortalUserRoleDao.class);
+        XXModuleDefDao      moduleDefDao = Mockito.mock(XXModuleDefDao.class);
+        XXUserDao           xUserDao     = Mockito.mock(XXUserDao.class);
+
+        XXModuleDef auditModule = new XXModuleDef();
+        auditModule.setId(1L);
+        auditModule.setModule(RangerConstants.MODULE_AUDIT);
+
+        XXUser xUser = new XXUser();
+        xUser.setId(601L);
+
+        Mockito.when(daoManager.getXXPortalUserRole()).thenReturn(roleDao);
+        Mockito.when(roleDao.findByParentId(98L)).thenReturn(Collections.singletonList(userRole));
+        Mockito.when(daoManager.getXXUserPermission()).thenReturn(Mockito.mock(XXUserPermissionDao.class));
+        Mockito.when(daoManager.getXXGroupPermission()).thenReturn(Mockito.mock(XXGroupPermissionDao.class));
+        Mockito.when(daoManager.getXXUserPermission().findByUserPermissionIdAndIsAllowed(98L)).thenReturn(Collections.emptyList());
+        Mockito.when(daoManager.getXXGroupPermission().findbyVXPortalUserId(98L)).thenReturn(Collections.emptyList());
+        Mockito.when(daoManager.getXXModuleDef()).thenReturn(moduleDefDao);
+        Mockito.when(moduleDefDao.findByModuleNames(Collections.singleton(RangerConstants.MODULE_AUDIT))).thenReturn(Collections.singletonList(auditModule));
+        Mockito.when(daoManager.getXXUser()).thenReturn(xUserDao);
+        Mockito.when(xUserDao.findByPortalUserId(98L)).thenReturn(xUser);
+
+        VXPortalUser profile = userMgr.mapXXPortalUserToVXPortalUser(user, null);
+
+        Assertions.assertEquals(Collections.singletonList(RangerConstants.ROLE_SYS_ADMIN), profile.getUserRoleList());
+        Assertions.assertEquals(1, profile.getUserPermList().size());
+        Assertions.assertEquals(RangerConstants.MODULE_AUDIT, profile.getUserPermList().get(0).getModuleName());
+        Assertions.assertEquals(1L, profile.getUserPermList().get(0).getModuleId());
+        Assertions.assertEquals(601L, profile.getUserPermList().get(0).getUserId());
+        Mockito.verify(moduleDefDao, Mockito.never()).getAll();
+
+        destroySession();
+    }
+
+    @Test
+    public void testMapXXPortalUserToVXPortalUser_HeaderRolesNotAppliedToOtherUserProfile() {
+        headerAuthAdminSession();
+
+        XXPortalUser otherUser = new XXPortalUser();
+        otherUser.setId(100L);
+        otherUser.setLoginId("other-user");
+
+        XXPortalUserRole userRole = new XXPortalUserRole();
+        userRole.setUserRole(RangerConstants.ROLE_USER);
+
+        XXPortalUserRoleDao  roleDao            = Mockito.mock(XXPortalUserRoleDao.class);
+        XXUserPermissionDao  userPermissionDao  = Mockito.mock(XXUserPermissionDao.class);
+        XXGroupPermissionDao groupPermissionDao = Mockito.mock(XXGroupPermissionDao.class);
+
+        Mockito.when(daoManager.getXXPortalUserRole()).thenReturn(roleDao);
+        Mockito.when(roleDao.findByParentId(100L)).thenReturn(Collections.singletonList(userRole));
+        Mockito.when(daoManager.getXXUserPermission()).thenReturn(userPermissionDao);
+        Mockito.when(daoManager.getXXGroupPermission()).thenReturn(groupPermissionDao);
+        Mockito.when(userPermissionDao.findByUserPermissionIdAndIsAllowed(100L)).thenReturn(Collections.emptyList());
+        Mockito.when(groupPermissionDao.findbyVXPortalUserId(100L)).thenReturn(Collections.emptyList());
+
+        VXPortalUser profile = userMgr.mapXXPortalUserToVXPortalUser(otherUser, null);
+
+        Assertions.assertEquals(Collections.singletonList(RangerConstants.ROLE_USER), profile.getUserRoleList());
+
+        destroySession();
+    }
+
+    private XXPortalUser headerAuthAdminSession() {
+        UserSessionBase session    = new UserSessionBase();
+        XXPortalUser    portalUser = new XXPortalUser();
+
+        portalUser.setId(98L);
+        portalUser.setLoginId("header-admin");
+        session.setXXPortalUser(portalUser);
+        session.setHeaderAuthRole(RangerConstants.ROLE_SYS_ADMIN);
+        session.setUserRoleList(Collections.singletonList(RangerConstants.ROLE_SYS_ADMIN));
+        session.setUserAdmin(true);
+
+        UserSessionBase.RangerUserPermission permission = new UserSessionBase.RangerUserPermission();
+        permission.setUserPermissions(new CopyOnWriteArraySet<>(Collections.singletonList(RangerConstants.MODULE_AUDIT)));
+        session.setRangerUserPermission(permission);
+
+        RangerContextHolder.setSecurityContext(new RangerSecurityContext());
+        RangerContextHolder.getSecurityContext().setUserSession(session);
+
+        return portalUser;
     }
 
     @Test

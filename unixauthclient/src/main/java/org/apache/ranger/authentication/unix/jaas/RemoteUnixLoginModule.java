@@ -22,6 +22,8 @@ package org.apache.ranger.authentication.unix.jaas;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
@@ -63,6 +65,7 @@ public class RemoteUnixLoginModule implements LoginModule {
     private static final String SERVER_CERT_VALIDATION_PARAM         = "ranger.unixauth.server.cert.validation";
     private static final String JAAS_ENABLED_PARAM                   = "ranger.unixauth.remote.login.enabled";
     private static final String SSL_ALGORITHM                        = "TLS";
+    private static final String SSL_ENDPOINT_IDENTIFICATION_ALGORITHM = "HTTPS";
 
     private String userName;
     private String remoteHostName;
@@ -330,8 +333,16 @@ public class RemoteUnixLoginModule implements LoginModule {
                     context.init(km, tm, random);
 
                     SSLSocketFactory sf = context.getSocketFactory();
+                    SSLSocket tlsSocket = (SSLSocket) sf.createSocket(remoteHostName, remoteHostAuthServicePort);
 
-                    sslsocket = sf.createSocket(remoteHostName, remoteHostAuthServicePort);
+                    sslsocket = tlsSocket;
+                    if (serverCertValidation) {
+                        SSLParameters sslParameters = tlsSocket.getSSLParameters();
+
+                        sslParameters.setEndpointIdentificationAlgorithm(SSL_ENDPOINT_IDENTIFICATION_ALGORITHM);
+                        tlsSocket.setSSLParameters(sslParameters);
+                    }
+                    tlsSocket.startHandshake();
                 } else {
                     sslsocket = new Socket(remoteHostName, remoteHostAuthServicePort);
                 }

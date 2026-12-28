@@ -41,6 +41,8 @@ public class UserSessionBase implements Serializable {
     private boolean              superUser;
     private int                  authProvider   = RangerConstants.USER_APP;
     private List<String>         userRoleList   = new ArrayList<>();
+    /** Role supplied by the trusted proxy in the roles header; when set, this replaces the roles in Ranger DB. */
+    private String               headerAuthRole;
     private RangerUserPermission rangerUserPermission;
     private Boolean              isSSOEnabled;
     private Boolean              isSpnegoEnabled = Boolean.FALSE;
@@ -103,6 +105,18 @@ public class UserSessionBase implements Serializable {
 
     public void setUserRoleList(List<String> strRoleList) {
         this.userRoleList = strRoleList;
+    }
+
+    public String getHeaderAuthRole() {
+        return headerAuthRole;
+    }
+
+    public void setHeaderAuthRole(String headerAuthRole) {
+        this.headerAuthRole = headerAuthRole;
+    }
+
+    public boolean hasHeaderAuthRole() {
+        return headerAuthRole != null;
     }
 
     public int getAuthProvider() {

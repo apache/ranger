@@ -454,6 +454,7 @@ public class TestKmsKeyMgr {
                 Mockito.when(client.target(Mockito.anyString())).thenReturn(webTarget);
                 Mockito.when(webTarget.request(Mockito.anyString())).thenReturn(invocationBuilder);
                 Mockito.when(invocationBuilder.post(Mockito.any())).thenReturn(mockResponse);
+                Mockito.when(invocationBuilder.get()).thenReturn(mockResponse);
 
                 VXKmsKey result = kmsKeyMgr.createKey(TEST_REPO_NAME, inputKey);
 

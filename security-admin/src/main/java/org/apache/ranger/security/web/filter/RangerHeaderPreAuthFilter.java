@@ -48,17 +48,25 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
 public class RangerHeaderPreAuthFilter extends GenericFilterBean {
     private static final Logger LOG = LoggerFactory.getLogger(RangerHeaderPreAuthFilter.class);
 
-    public static final String PROP_HEADER_AUTH_ENABLED    = "ranger.admin.authn.header.enabled";
-    public static final String PROP_USERNAME_HEADER_NAME   = "ranger.admin.authn.header.username";
-    public static final String PROP_SPIFFE_HEADER_NAME     = "ranger.admin.authn.header.spiffe";
-    public static final String PROP_REQUEST_ID_HEADER_NAME = "ranger.admin.authn.header.requestid";
-    public static final String PROP_ROLES_HEADER_NAME      = "ranger.admin.authn.header.roles";
+    public static final String PROP_HEADER_AUTH_ENABLED        = "ranger.admin.authn.header.enabled";
+    public static final String PROP_USERNAME_HEADER_NAME       = "ranger.admin.authn.header.username";
+    public static final String PROP_SPIFFE_HEADER_NAME         = "ranger.admin.authn.header.spiffe";
+    public static final String PROP_REQUEST_ID_HEADER_NAME     = "ranger.admin.authn.header.requestid";
+    public static final String PROP_ROLES_HEADER_NAME          = "ranger.admin.authn.header.roles";
+    public static final String ROLE_NAMESPACE_SEP              = ":";
+
+    /**
+     * Request attribute holding the Ranger roles resolved from the roles header of the current request;
+     * absent when the request did not carry any recognized role.
+     */
+    public static final String ATTR_HEADER_AUTH_ROLES = "rangerHeaderAuthRoles";
 
     /**
      * External-facing role names accepted in the configured roles header, mapped to Ranger's
@@ -69,11 +77,11 @@ public class RangerHeaderPreAuthFilter extends GenericFilterBean {
     static {
         Map<String, String> roleMap = new HashMap<>();
 
-        roleMap.put("RANGER_ROLE_ADMIN", RangerConstants.ROLE_SYS_ADMIN);
-        roleMap.put("RANGER_ROLE_AUDITOR", RangerConstants.ROLE_ADMIN_AUDITOR);
-        roleMap.put("RANGER_ROLE_USER", RangerConstants.ROLE_USER);
-        roleMap.put("RANGER_ROLE_KEY_ADMIN", RangerConstants.ROLE_KEY_ADMIN);
-        roleMap.put("RANGER_ROLE_KEY_ADMIN_AUDITOR", RangerConstants.ROLE_KEY_ADMIN_AUDITOR);
+        roleMap.put("authz-role-admin", RangerConstants.ROLE_SYS_ADMIN);
+        roleMap.put("authz-role-auditor", RangerConstants.ROLE_ADMIN_AUDITOR);
+        roleMap.put("authz-role-user", RangerConstants.ROLE_USER);
+        roleMap.put("authz-role-key-admin", RangerConstants.ROLE_KEY_ADMIN);
+        roleMap.put("authz-role-key-admin-auditor", RangerConstants.ROLE_KEY_ADMIN_AUDITOR);
 
         EXTERNAL_ROLE_TO_RANGER_ROLE = Collections.unmodifiableMap(roleMap);
     }
@@ -106,23 +114,33 @@ public class RangerHeaderPreAuthFilter extends GenericFilterBean {
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
         if (headerAuthEnabled) {
-            Authentication existingAuthn = SecurityContextHolder.getContext().getAuthentication();
+            Authentication existingAuthn       = SecurityContextHolder.getContext().getAuthentication();
+            boolean        isTrustedProxyAuthn = isTrustedProxyAuthentication(existingAuthn);
 
-            if (existingAuthn == null || !existingAuthn.isAuthenticated()) {
-                HttpServletRequest  httpRequest = (HttpServletRequest) request;
-                String              username    = resolvePrincipal(httpRequest);
+            /* trusted-proxy authn restored from the HTTP session is re-validated against the headers of every request, so that changes in the user or roles sent by the proxy take effect without re-login */
+            if (existingAuthn == null || !existingAuthn.isAuthenticated() || isTrustedProxyAuthn) {
+                HttpServletRequest httpRequest = (HttpServletRequest) request;
+                String             username    = resolvePrincipal(httpRequest);
 
                 if (StringUtils.isNotBlank(username)) {
-                    List<GrantedAuthority>    grantedAuthorities = getAuthorities(httpRequest, username);
-                    final UserDetails         principal          = new User(username, "", grantedAuthorities);
-                    RangerAuthenticationToken authToken          = new RangerAuthenticationToken(principal, grantedAuthorities, XXAuthSession.AUTH_TYPE_TRUSTED_PROXY);
+                    List<GrantedAuthority> headerAuthorities = getAuthoritiesFromHeader(httpRequest);
 
-                    authToken.setDetails(new WebAuthenticationDetails(httpRequest));
+                    if (headerAuthorities != null && !headerAuthorities.isEmpty()) {
+                        httpRequest.setAttribute(ATTR_HEADER_AUTH_ROLES, toRoleNames(headerAuthorities));
+                    }
 
-                    SecurityContextHolder.getContext().setAuthentication(authToken);
+                    if (!isTrustedProxyAuthn || isAuthenticationChanged(existingAuthn, username, headerAuthorities)) {
+                        List<GrantedAuthority>    grantedAuthorities = getAuthorities(headerAuthorities, username);
+                        final UserDetails         principal          = new User(username, "", grantedAuthorities);
+                        RangerAuthenticationToken authToken          = new RangerAuthenticationToken(principal, grantedAuthorities, XXAuthSession.AUTH_TYPE_TRUSTED_PROXY);
 
-                    LOG.debug("Authenticated request using trusted headers for user={}", username);
-                } else {
+                        authToken.setDetails(new WebAuthenticationDetails(httpRequest));
+
+                        SecurityContextHolder.getContext().setAuthentication(authToken);
+
+                        LOG.debug("Authenticated request using trusted headers for user={}, roles={}", username, toRoleNames(grantedAuthorities));
+                    }
+                } else if (!isTrustedProxyAuthn) {
                     LOG.debug("No trusted identity header found in the request!");
                 }
             }
@@ -165,8 +183,8 @@ public class RangerHeaderPreAuthFilter extends GenericFilterBean {
      * supplies roles via the configured roles header, those roles are honored; otherwise the
      * roles persisted for the user in the Ranger DB are used.
      */
-    private List<GrantedAuthority> getAuthorities(HttpServletRequest httpRequest, String username) {
-        List<GrantedAuthority> ret = getAuthoritiesFromHeader(httpRequest);
+    private List<GrantedAuthority> getAuthorities(List<GrantedAuthority> headerAuthorities, String username) {
+        List<GrantedAuthority> ret = headerAuthorities;
 
         if (ret == null || ret.isEmpty()) {
             ret = getAuthoritiesFromRanger(username);
@@ -175,9 +193,42 @@ public class RangerHeaderPreAuthFilter extends GenericFilterBean {
         return ret == null ? Collections.emptyList() : ret;
     }
 
+    private static boolean isTrustedProxyAuthentication(Authentication authn) {
+        return authn instanceof RangerAuthenticationToken && authn.isAuthenticated() && ((RangerAuthenticationToken) authn).getAuthType() == XXAuthSession.AUTH_TYPE_TRUSTED_PROXY;
+    }
+
+    /**
+     * A missing existing authentication is treated as changed. Roles are compared only when the current request
+     * carries roles in the header, to avoid looking up the Ranger DB on every request; the session layer handles
+     * requests without header roles.
+     */
+    private static boolean isAuthenticationChanged(Authentication existingAuthn, String username, List<GrantedAuthority> headerAuthorities) {
+        boolean ret = existingAuthn == null || !StringUtils.equals(existingAuthn.getName(), username);
+
+        if (!ret && headerAuthorities != null && !headerAuthorities.isEmpty()) {
+            ret = !new HashSet<>(toRoleNames(existingAuthn.getAuthorities())).equals(new HashSet<>(toRoleNames(headerAuthorities)));
+        }
+
+        return ret;
+    }
+
+    private static List<String> toRoleNames(Collection<? extends GrantedAuthority> authorities) {
+        List<String> ret = new ArrayList<>();
+
+        if (authorities != null) {
+            for (GrantedAuthority authority : authorities) {
+                if (authority != null && authority.getAuthority() != null && !ret.contains(authority.getAuthority())) {
+                    ret.add(authority.getAuthority());
+                }
+            }
+        }
+
+        return ret;
+    }
+
     /**
      * Loads authorities from the configured roles header. External-facing role names
-     * ({@code RANGER_ROLE_ADMIN}, {@code RANGER_ROLE_AUDITOR}, etc.) are mapped to Ranger's
+     * ({@code authz-role-admin}, {@code authz-role-auditor}, etc.) are mapped to Ranger's
      * internal role constants before being added to the authentication token. Internal role
      * names from {@link RangerConstants#VALID_USER_ROLE_LIST} are also accepted; any other
      * value is ignored.
@@ -220,8 +271,18 @@ public class RangerHeaderPreAuthFilter extends GenericFilterBean {
         if (ret == null) {
             if (RangerConstants.VALID_USER_ROLE_LIST.contains(headerRole)) {
                 ret = headerRole;
+            } else {
+                int idxSep = headerRole.indexOf(ROLE_NAMESPACE_SEP);
+
+                if (idxSep != -1) {
+                    String roleName = headerRole.substring(idxSep + ROLE_NAMESPACE_SEP.length());
+
+                    ret = EXTERNAL_ROLE_TO_RANGER_ROLE.get(roleName);
+                }
             }
         }
+
+        LOG.debug("resolveRoleFromHeader({}): ret={}", headerRole, ret);
 
         return ret;
     }

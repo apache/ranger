@@ -19,6 +19,9 @@
 package org.apache.ranger.authentication.unix.jaas;
 
 import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
@@ -44,6 +47,8 @@ import javax.security.auth.callback.UnsupportedCallbackException;
 import javax.security.auth.login.LoginException;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -64,7 +69,9 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -237,6 +244,61 @@ public class TestRemoteUnixLoginModule {
         assertThrows(LoginException.class, m::login);
     }
 
+    @Test
+    public void test12_ssl_validation_matchingHostname_loginSucceeds() throws Exception {
+        try (SslOneShotAuthServer server = new SslOneShotAuthServer("OK: g1", "CN=localhost", "localhost", null)) {
+            RemoteUnixLoginModule m    = new RemoteUnixLoginModule();
+            Map<String, Object>   opts = sslValidationOptions("localhost", server);
+            m.initialize(new Subject(), fixedCredentials("alice", "secret"), new HashMap<>(), opts);
+
+            assertTrue(m.login());
+            assertTrue(server.awaitFinished());
+            assertEquals("LOGIN:alice secret", server.getReceivedRequest());
+        }
+    }
+
+    @Test
+    public void test13_ssl_validation_mismatchedHostname_rejectsBeforeRequest() throws Exception {
+        try (SslOneShotAuthServer server = new SslOneShotAuthServer("OK: g1", "CN=other.example", "other.example", null)) {
+            RemoteUnixLoginModule m       = new RemoteUnixLoginModule();
+            Subject               subject = new Subject();
+            Map<String, Object>   opts    = sslValidationOptions("localhost", server);
+            m.initialize(subject, fixedCredentials("alice", "secret"), new HashMap<>(), opts);
+
+            assertThrows(LoginException.class, m::login);
+            assertFalse(m.commit());
+            assertTrue(subject.getPrincipals().isEmpty());
+            assertTrue(server.awaitFinished());
+            assertNull(server.getReceivedRequest());
+        }
+    }
+
+    @Test
+    public void test14_ssl_validation_ipNotInCertificate_rejectsBeforeRequest() throws Exception {
+        try (SslOneShotAuthServer server = new SslOneShotAuthServer("OK: g1", "CN=localhost", "localhost", null)) {
+            RemoteUnixLoginModule m    = new RemoteUnixLoginModule();
+            Map<String, Object>   opts = sslValidationOptions("127.0.0.1", server);
+            m.initialize(new Subject(), fixedCredentials("alice", "secret"), new HashMap<>(), opts);
+
+            assertThrows(LoginException.class, m::login);
+            assertTrue(server.awaitFinished());
+            assertNull(server.getReceivedRequest());
+        }
+    }
+
+    @Test
+    public void test15_ssl_validation_matchingIp_loginSucceeds() throws Exception {
+        try (SslOneShotAuthServer server = new SslOneShotAuthServer("OK: g1", "CN=localhost", null, "127.0.0.1")) {
+            RemoteUnixLoginModule m    = new RemoteUnixLoginModule();
+            Map<String, Object>   opts = sslValidationOptions("127.0.0.1", server);
+            m.initialize(new Subject(), fixedCredentials("alice", "secret"), new HashMap<>(), opts);
+
+            assertTrue(m.login());
+            assertTrue(server.awaitFinished());
+            assertEquals("LOGIN:alice secret", server.getReceivedRequest());
+        }
+    }
+
     private static Map<String, Object> baseOptions(String host, int port) {
         Map<String, Object> opts = new HashMap<>();
         opts.put("ranger.unixauth.remote.login.enabled", "true");
@@ -244,6 +306,15 @@ public class TestRemoteUnixLoginModule {
         opts.put("ranger.unixauth.service.port", String.valueOf(port));
         opts.put("ranger.unixauth.ssl.enabled", "false");
         opts.put("ranger.unixauth.debug", "false");
+        return opts;
+    }
+
+    private static Map<String, Object> sslValidationOptions(String host, SslOneShotAuthServer server) {
+        Map<String, Object> opts = baseOptions(host, server.getPort());
+        opts.put("ranger.unixauth.ssl.enabled", "true");
+        opts.put("ranger.unixauth.server.cert.validation", "true");
+        opts.put("ranger.unixauth.truststore", server.getTrustStorePath());
+        opts.put("ranger.unixauth.truststore.password", SslOneShotAuthServer.TRUSTSTORE_PASSWORD);
         return opts;
     }
 
@@ -314,23 +385,32 @@ public class TestRemoteUnixLoginModule {
     }
 
     private static class SslOneShotAuthServer implements AutoCloseable {
+        static final String TRUSTSTORE_PASSWORD = "changeit";
+
         private final SSLServerSocket server;
         private final Thread          thread;
-        private final CountDownLatch  ready = new CountDownLatch(1);
+        private final CountDownLatch  ready    = new CountDownLatch(1);
+        private final CountDownLatch  finished = new CountDownLatch(1);
         private final String          reply;
+        private final File            trustStoreFile;
+        private volatile String       receivedRequest;
 
         SslOneShotAuthServer(String reply) throws Exception {
+            this(reply, "CN=localhost", null, null);
+        }
+
+        SslOneShotAuthServer(String reply, String dn, String dnsName, String ipName) throws Exception {
             this.reply = reply;
 
             KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
             kpg.initialize(2048);
             KeyPair kp = kpg.generateKeyPair();
 
-            X509Certificate cert = generateSelfSigned("CN=localhost", kp);
+            X509Certificate cert = generateSelfSigned(dn, kp, dnsName, ipName);
 
+            char[] pass = TRUSTSTORE_PASSWORD.toCharArray();
             KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
             ks.load(null, null);
-            char[] pass = "changeit".toCharArray();
             ks.setKeyEntry("server", kp.getPrivate(), pass, new Certificate[] {cert});
 
             KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
@@ -341,18 +421,22 @@ public class TestRemoteUnixLoginModule {
             ctx.init(kms, null, new SecureRandom());
             SSLServerSocketFactory ssf = ctx.getServerSocketFactory();
             this.server = (SSLServerSocket) ssf.createServerSocket(0);
+            this.trustStoreFile = writeTrustStore(cert, pass);
 
             this.thread = new Thread(() -> {
                 ready.countDown();
                 try (Socket s = server.accept()) {
                     BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream()));
-                    in.readLine();
-                    try (OutputStreamWriter out = new OutputStreamWriter(s.getOutputStream())) {
-                        out.write(reply + "\n");
-                        out.flush();
+                    receivedRequest = in.readLine();
+                    if (reply != null && receivedRequest != null) {
+                        try (OutputStreamWriter out = new OutputStreamWriter(s.getOutputStream())) {
+                            out.write(reply + "\n");
+                            out.flush();
+                        }
                     }
                 } catch (IOException ignored) {
                 } finally {
+                    finished.countDown();
                     try {
                         server.close();
                     } catch (IOException ignored) {
@@ -373,13 +457,40 @@ public class TestRemoteUnixLoginModule {
                 server.close();
             } catch (IOException ignored) {
             }
+            if (trustStoreFile != null) {
+                trustStoreFile.delete();
+            }
         }
 
         int getPort() {
             return server.getLocalPort();
         }
 
-        private static X509Certificate generateSelfSigned(String dn, KeyPair keyPair) throws Exception {
+        String getTrustStorePath() {
+            return trustStoreFile.getAbsolutePath();
+        }
+
+        String getReceivedRequest() {
+            return receivedRequest;
+        }
+
+        boolean awaitFinished() throws InterruptedException {
+            return finished.await(10, TimeUnit.SECONDS);
+        }
+
+        private static File writeTrustStore(X509Certificate cert, char[] password) throws Exception {
+            File trustStoreFile = File.createTempFile("unixauth-trust-", ".keystore");
+            trustStoreFile.deleteOnExit();
+            KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
+            trustStore.load(null, null);
+            trustStore.setCertificateEntry("server", cert);
+            try (FileOutputStream out = new FileOutputStream(trustStoreFile)) {
+                trustStore.store(out, password);
+            }
+            return trustStoreFile;
+        }
+
+        private static X509Certificate generateSelfSigned(String dn, KeyPair keyPair, String dnsName, String ipName) throws Exception {
             // Generate a self-signed certificate at runtime using Bouncy Castle
             // This avoids hardcoded certificates and uses only standard APIs
 
@@ -398,8 +509,17 @@ public class TestRemoteUnixLoginModule {
                     subject,
                     keyPair.getPublic());
 
-            ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA").build(keyPair.getPrivate());
+            GeneralName altName = null;
+            if (dnsName != null) {
+                altName = new GeneralName(GeneralName.dNSName, dnsName);
+            } else if (ipName != null) {
+                altName = new GeneralName(GeneralName.iPAddress, ipName);
+            }
+            if (altName != null) {
+                certBuilder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(altName));
+            }
 
+            ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA").build(keyPair.getPrivate());
             X509CertificateHolder holder = certBuilder.build(signer);
 
             return new JcaX509CertificateConverter().getCertificate(holder);

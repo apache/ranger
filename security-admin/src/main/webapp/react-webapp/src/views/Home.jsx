@@ -19,9 +19,9 @@
 
 import React, { Component } from "react";
 import ServiceDefinitions from "./ServiceManager/ServiceDefinitions";
-import { Tab, Tabs } from "react-bootstrap";
+import { Button, Tab, Tabs } from "react-bootstrap";
 import withRouter from "Hooks/withRouter";
-import { hasAccessToTab } from "../utils/XAUtils";
+import { hasAccessToTab, isKeyAdmin, isSystemAdmin } from "Utils/XAUtils";
 import CustomBreadcrumb from "./CustomBreadcrumb";
 
 class Home extends Component {
@@ -30,9 +30,15 @@ class Home extends Component {
     this.state = {
       isTagView: this.props.isTagView,
       activeKey: this.activeTab(),
-      loader: false
+      loader: false,
+      zoneSelected: false
     };
   }
+
+  // Called by ServiceDefinitions whenever a Security Zone is selected or cleared
+  onZoneChange = (zoneSelected) => {
+    this.setState({ zoneSelected });
+  };
 
   tabChange = (tabName) => {
     this.props.navigate(`/policymanager/${tabName}`);
@@ -88,41 +94,70 @@ class Home extends Component {
           <h3 className="wrap-header bold">Service Manager</h3>
           <CustomBreadcrumb />
         </div>
-        <Tabs
-          id="ServiceManager"
-          activeKey={this.state.activeKey}
-          onSelect={(tabKey) => this.tabChange(tabKey)}
-          className={`${this.state.loader ? "not-allowed" : ""}`}
-        >
-          {hasAccessToTab("Resource Based Policies") && (
-            <Tab
-              eventKey="resource"
-              title="Resource"
-              disabled={this.state.loader ? true : false}
-            >
-              {!this.state.isTagView && (
-                <ServiceDefinitions
-                  isTagView={this.state.isTagView}
-                  disableTabs={this.disableTabs}
-                ></ServiceDefinitions>
-              )}
-            </Tab>
-          )}
-          {hasAccessToTab("Tag Based Policies") && (
-            <Tab
-              eventKey="tag"
-              title="Tag"
-              disabled={this.state.loader ? true : false}
-            >
-              {this.state.isTagView && (
-                <ServiceDefinitions
-                  isTagView={this.state.isTagView}
-                  disableTabs={this.disableTabs}
-                ></ServiceDefinitions>
-              )}
-            </Tab>
-          )}
-        </Tabs>
+        <div className="position-relative">
+          <div
+            className={`position-absolute top-0 end-0 me-3 mt-1 ${
+              this.state.loader || this.state.zoneSelected ? "not-allowed" : ""
+            }`}
+            title={
+              this.state.zoneSelected
+                ? "Services cannot be added while filtering Security Zones"
+                : "Add Service"
+            }
+          >
+            {(isSystemAdmin() || isKeyAdmin()) && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => this.props.navigate("/service/create-service")}
+                disabled={this.state.loader || this.state.zoneSelected}
+                data-id="addService"
+                data-cy="addService"
+              >
+                <i className="fa-fw fa fa-plus"></i> Add Service
+              </Button>
+            )}
+          </div>
+        </div>
+        <div>
+          <Tabs
+            id="ServiceManager"
+            activeKey={this.state.activeKey}
+            onSelect={(tabKey) => this.tabChange(tabKey)}
+            className={`${this.state.loader ? "not-allowed" : ""}`}
+          >
+            {hasAccessToTab("Resource Based Policies") && (
+              <Tab
+                eventKey="resource"
+                title="Resource"
+                disabled={this.state.loader ? true : false}
+              >
+                {!this.state.isTagView && (
+                  <ServiceDefinitions
+                    isTagView={this.state.isTagView}
+                    disableTabs={this.disableTabs}
+                    onZoneChange={this.onZoneChange}
+                  ></ServiceDefinitions>
+                )}
+              </Tab>
+            )}
+            {hasAccessToTab("Tag Based Policies") && (
+              <Tab
+                eventKey="tag"
+                title="Tag"
+                disabled={this.state.loader ? true : false}
+              >
+                {this.state.isTagView && (
+                  <ServiceDefinitions
+                    isTagView={this.state.isTagView}
+                    disableTabs={this.disableTabs}
+                    onZoneChange={this.onZoneChange}
+                  ></ServiceDefinitions>
+                )}
+              </Tab>
+            )}
+          </Tabs>
+        </div>
       </>
     );
   }

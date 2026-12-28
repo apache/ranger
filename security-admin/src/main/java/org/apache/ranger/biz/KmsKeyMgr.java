@@ -423,7 +423,7 @@ public class KmsKeyMgr {
                     logger.debug("Create RESPONSE: [{}]", response.getStatus());
 
                     if (response.getStatus() == Response.Status.CREATED.getStatusCode() || response.getStatus() == Response.Status.OK.getStatusCode()) {
-                        ret = JsonUtils.jsonToObject(response.readEntity(String.class), VXKmsKey.class);
+                        ret = getKeyFromUri(providers[i], vXKey.getName(), isKerberos, provider);
                     } else {
                         String errorResponse = response.readEntity(String.class);
                         logger.error("Create Key failed with status [{}], error response: [{}]", response.getStatus(), errorResponse);

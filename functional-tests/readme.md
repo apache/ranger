@@ -34,11 +34,12 @@ A Docker-based test execution framework that validates Apache Ranger service int
 | **api_tests** | Public API v2 user REST calls by role: admin, keyadmin, auditor, user role, and negative cases (admin Docker only) |
 | **hive** | Hive Ranger plugin enforcement via HS2/beeline (requires `ranger-hadoop` + `ranger-hive`) |
 | **hbase** | HBase Ranger plugin enforcement via HBase shell (requires `ranger-hadoop` + `ranger-hbase`) |
-| **jvm_locale_test** | Ranger Admin JVM locale tests. Run with `run-jvm-locale-tests.sh`. |
+| **common** | Ranger Admin JVM locale tests and session limit tests |
 | **kafka** | Kafka Ranger plugin enforcement via console producer (requires `ranger-kafka`) |
 | **pdp** | Live PDP REST authorization using dynamically refreshed service-account users |
 | **audit_ingestor** | Live Audit Ingestor REST authorization using dynamically refreshed service-account users |
-| **schemaregistry** | Schema Registry implied grants (`create`/`update`/`delete` imply `read`): service-def patch on upgrade, policy refresh, and allow/deny enforcement through `ranger-pdp` (base containers only) |
+| **schemaregistry** | Schema Registry implied grants (`create`/`update`/`delete` imply `read`): service-def patch on upgrade, policy refresh, and allow/deny enforcement through `ranger-pdp` (base containers only) |                                                                 |
+| **audit_opensearch** | OpenSearch audit store tests (requires `AUDIT_INDEX_STORE=opensearch`) |
 
 ### Directory Structure
 
@@ -46,6 +47,8 @@ A Docker-based test execution framework that validates Apache Ranger service int
 functional-tests/
 ├── <component> test modules     # i.e hive,hdfs,kms etc
 ├── REST API modules             # xuserrest,servicerest,api,tagrest etc
+├── audit_opensearch/            # OpenSearch audit store tests
+├── common                       # test module for common functionality like session limit, locale etc
 |
 ├── pytest.ini                   # Registers custom pytest markers
 ├── run-tests.sh                 # Script to automate setup and test execution
@@ -252,6 +255,7 @@ Brought up based on what you enter at the containers prompt (or `SELECTED_CONTAI
 Use the dedicated runner for Ranger Admin JVM locale tests:
 
 ```text
+cd common
 ./run-jvm-locale-tests.sh
 ```
 
