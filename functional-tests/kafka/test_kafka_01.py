@@ -27,7 +27,7 @@ AUDIT_FILTERS (future):
 
 import pytest
 
-from ranger_test_utils.hive_utils import delete_policies_by_id
+from ranger_test_utils.utils import delete_policies_by_id
 from ranger_test_utils.kafka_utils import (
     KAFKA_ALLOWED_GROUP,
     KAFKA_ALLOWED_USER,

@@ -24,12 +24,14 @@ from ranger_test_utils.plugin_test_users import PLUGIN_TEST_USER
 from ranger_test_utils.plugin_enforcement_utils import (
     logger as plugin_enforcement_logger,
     normalize_audit_log_filter,
+    set_all_policies_enabled as set_policies_enabled,
 )
 from ranger_test_utils.utils import (
     DOCKER_PLUGIN_TEST_USER_PASSWORD,
     POLICY_URL,
     RANGER_ADMIN_BASE_URL,
     assert_http_ok,
+    delete_policies_by_id as delete_policies_by_id_impl,
     get_test_logger,
     log_testcase_begin,
     unique_suffix,
@@ -342,20 +344,8 @@ def list_policies_for_service(session, service_name=HIVE_SERVICE_NAME):
 
 
 def set_all_policies_enabled(session, enabled, service_name=HIVE_SERVICE_NAME):
-    policies = list_policies_for_service(session, service_name)
-    for policy in policies:
-        policy_id = policy.get("id")
-        if policy_id is None:
-            continue
-        policy["isEnabled"] = enabled
-        put_url = RANGER_ADMIN_BASE_URL + "/plugins/policies/" + str(policy_id)
-        response = session.put(put_url, json=policy)
-        assert_http_ok(
-            response,
-            200,
-            "Set isEnabled=" + str(enabled) + " on policy " + str(policy_id),
-            put_url,
-        )
+    """Hive wrapper. Shared implementation lives in ``plugin_enforcement_utils``."""
+    set_policies_enabled(session, enabled, service_name)
 
 
 def build_audit_only_policy_payload(service_name, suffix):
@@ -423,10 +413,8 @@ def create_audit_only_policy(session, suffix=None, service_name=HIVE_SERVICE_NAM
 
 
 def delete_policies_by_id(session, policy_ids):
-    for policy_id in policy_ids:
-        url = POLICY_URL + str(policy_id)
-        response = session.delete(url)
-        assert_http_ok(response, (200, 204), "Delete policy " + str(policy_id), url)
+    """Hive wrapper. Shared implementation lives in ``ranger_test_utils.utils``."""
+    delete_policies_by_id_impl(session, policy_ids)
 
 
 def wait_for_policy_propagation(seconds=POLICY_PROPAGATION_SLEEP_SEC):

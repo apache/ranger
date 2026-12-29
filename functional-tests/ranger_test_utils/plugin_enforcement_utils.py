@@ -41,6 +41,8 @@ from ranger_test_utils.access_audit_utils import (
     wait_for_access_audits,
 )
 from ranger_test_utils.utils import (
+    RANGER_ADMIN_BASE_URL,
+    assert_http_ok,
     configure_test_logging,
     create_ranger_admin_session,
     get_test_logger,
@@ -49,6 +51,27 @@ from ranger_test_utils.utils import (
 )
 
 logger = get_test_logger(__name__)
+
+
+def set_all_policies_enabled(session, enabled, service_name):
+    """Enable or disable every Ranger policy on ``service_name``."""
+    url = RANGER_ADMIN_BASE_URL + "/plugins/policies/service/name/" + service_name
+    response = session.get(url)
+    assert_http_ok(response, 200, "List policies for " + service_name, url)
+    policies = response.json().get("policies") or []
+    for policy in policies:
+        policy_id = policy.get("id")
+        if policy_id is None:
+            continue
+        policy["isEnabled"] = enabled
+        put_url = RANGER_ADMIN_BASE_URL + "/plugins/policies/" + str(policy_id)
+        response = session.put(put_url, json=policy)
+        assert_http_ok(
+            response,
+            200,
+            "Set isEnabled=" + str(enabled) + " on policy " + str(policy_id),
+            put_url,
+        )
 
 
 def normalize_audit_log_filter(audit_log_filter):

@@ -386,8 +386,10 @@ def _verify_kerberos_keytab_in_hadoop(username):
         + principal
         + "; klist"
     )
+    # kinit as root. The Hadoop OS account is created in suite setup_module
+    # (primary group for UGI); it does not exist yet during session setup.
     exit_code, output = hadoop.exec_run(
-        ["bash", "-c", shell], user=username, demux=True
+        ["bash", "-c", shell], user="root", demux=True
     )
     combined = ((output[0] or b"") + (output[1] or b"")).decode()
     if exit_code != 0:

@@ -124,6 +124,14 @@ def assert_http_ok(response, ok_codes, step, url=""):
     raise AssertionError(message)
 
 
+def delete_policies_by_id(session, policy_ids):
+    """Delete Ranger policies by id. Shared by Hive, HBase, HDFS, Kafka, and others."""
+    for policy_id in policy_ids:
+        url = POLICY_URL + str(policy_id)
+        response = session.delete(url)
+        assert_http_ok(response, (200, 204), "Delete policy " + str(policy_id), url)
+
+
 class _RangerAdminSession(requests.Session):
     """requests.Session with a default timeout on every call."""
 
