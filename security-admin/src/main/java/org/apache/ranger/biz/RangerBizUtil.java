@@ -581,6 +581,33 @@ public class RangerBizUtil {
     }
 
     /**
+     * Open plugin downloads are for a sessionless caller. A logged-in caller may use them only as a
+     * Ranger admin, a service admin, a service-account user, or a user named in {@code downloadUsersConfig}
+     * or {@code policy.grantrevoke.auth.users}. Returns false when there is no logged-in user.
+     */
+    public boolean sessionBlocksOpenDownload(RangerService rangerService, String downloadUsersConfig) {
+        String loggedInUser = getCurrentUserLoginId();
+
+        if (loggedInUser == null || isAdmin()) {
+            return false;
+        }
+
+        if (rangerService == null) {
+            return true;
+        }
+
+        if (isUserServiceAdmin(rangerService, loggedInUser) || isServiceAccountUser(rangerService)) {
+            return false;
+        }
+
+        if (isUserAllowed(rangerService, downloadUsersConfig)) {
+            return false;
+        }
+
+        return !isUserAllowedForGrantRevoke(rangerService, loggedInUser);
+    }
+
+    /**
      * returns true if user is having required permission on given Hbase
      * resource
      *

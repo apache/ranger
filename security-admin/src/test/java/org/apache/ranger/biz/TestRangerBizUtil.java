@@ -1378,6 +1378,49 @@ public class TestRangerBizUtil {
         Assertions.assertDoesNotThrow(() -> rangerBizUtil.failUnauthenticatedIfNotAllowed());
     }
 
+    @Test
+    public void testSessionBlocksOpenDownload() {
+        RangerService       service = new RangerService();
+        Map<String, String> configs = new HashMap<>();
+
+        service.setConfigs(configs);
+
+        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+
+        XXPortalUser    portalUser = new XXPortalUser();
+        UserSessionBase session    = RangerContextHolder.getSecurityContext().getUserSession();
+
+        portalUser.setLoginId("labuser");
+        session.setXXPortalUser(portalUser);
+        session.setUserAdmin(false);
+
+        Assertions.assertTrue(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+        Assertions.assertTrue(rangerBizUtil.sessionBlocksOpenDownload(null, ServiceREST.Allowed_User_List_For_Download));
+
+        session.setUserAdmin(true);
+        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+
+        session.setUserAdmin(false);
+        configs.put(ServiceREST.Allowed_User_List_For_Download, "labuser");
+        service.setConfigs(configs);
+        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+
+        configs.clear();
+        configs.put(ServiceREST.Allowed_User_List_For_Grant_Revoke, "labuser");
+        service.setConfigs(configs);
+        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+
+        configs.clear();
+        configs.put(ServiceDBStore.SERVICE_ADMIN_USERS, "labuser");
+        service.setConfigs(configs);
+        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+
+        configs.clear();
+        configs.put(ServiceDBStore.SERVICE_ACCOUNT_USERS, "labuser");
+        service.setConfigs(configs);
+        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+    }
+
     private void setField(String name, Object value) throws Exception {
         Field f = RangerBizUtil.class.getDeclaredField(name);
         f.setAccessible(true);

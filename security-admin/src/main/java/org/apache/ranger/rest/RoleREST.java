@@ -1063,18 +1063,25 @@ public class RoleREST {
 
         if (isValid) {
             try {
-                RangerRoles roles = roleStore.getRoles(serviceName, lastKnownRoleVersion);
+                if (bizUtil.getCurrentUserLoginId() != null && bizUtil.sessionBlocksOpenDownload(svcStore.getServiceByName(serviceName), POLICY_DOWNLOAD_USERS)) {
+                    LOG.error("getRangerRolesIfUpdated({}, {}) failed as User doesn't have permission to UserGroupRoles", serviceName, lastKnownRoleVersion);
 
-                if (roles == null) {
-                    downloadedVersion = lastKnownRoleVersion;
-                    httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
-                    logMsg            = "No change since last update";
+                    httpCode = HttpServletResponse.SC_FORBIDDEN;
+                    logMsg   = "User doesn't have permission to download UserGroupRoles";
                 } else {
-                    roles.setServiceName(serviceName);
+                    RangerRoles roles = roleStore.getRoles(serviceName, lastKnownRoleVersion);
 
-                    downloadedVersion = roles.getRoleVersion();
-                    ret               = roles;
-                    logMsg            = "Returning RangerRoles =>" + (ret);
+                    if (roles == null) {
+                        downloadedVersion = lastKnownRoleVersion;
+                        httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
+                        logMsg            = "No change since last update";
+                    } else {
+                        roles.setServiceName(serviceName);
+
+                        downloadedVersion = roles.getRoleVersion();
+                        ret               = roles;
+                        logMsg            = "Returning RangerRoles =>" + (ret);
+                    }
                 }
             } catch (Throwable excp) {
                 LOG.error("getRangerRolesIfUpdated({}, {}, {}) failed", serviceName, lastKnownRoleVersion, lastActivationTime, excp);

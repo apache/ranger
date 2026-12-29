@@ -69,10 +69,6 @@
     <servlet-name>REST Service</servlet-name>
     <url-pattern>/service/*</url-pattern>
   </servlet-mapping>
-  <servlet-mapping>
-    <servlet-name>REST Service</servlet-name>
-    <url-pattern>/login/*</url-pattern>
-  </servlet-mapping>
   <session-config>
     <session-timeout>60</session-timeout>
     <tracking-mode>COOKIE</tracking-mode>

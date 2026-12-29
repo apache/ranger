@@ -1402,16 +1402,23 @@ public class XUserREST {
                 XXService xService = rangerDaoManager.getXXService().findByName(serviceName);
 
                 if (xService != null) {
-                    RangerUserStore rangerUserStore = xUserMgr.getRangerUserStoreIfUpdated(lastKnownUserStoreVersion);
+                    if (bizUtil.getCurrentUserLoginId() != null && bizUtil.sessionBlocksOpenDownload(svcStore.getServiceByName(serviceName), USERSTORE_DOWNLOAD_USERS)) {
+                        logger.error("getRangerUserStoreIfUpdated({}, {}) failed as User doesn't have permission to download UsersAndGroups", serviceName, lastKnownUserStoreVersion);
 
-                    if (rangerUserStore == null) {
-                        downloadedVersion = lastKnownUserStoreVersion;
-                        httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
-                        logMsg            = "No change since last update";
+                        httpCode = HttpServletResponse.SC_FORBIDDEN;
+                        logMsg   = "User doesn't have permission to download UsersAndGroups";
                     } else {
-                        downloadedVersion = rangerUserStore.getUserStoreVersion();
-                        ret               = rangerUserStore;
-                        logMsg            = "Returning RangerUserStore version " + downloadedVersion;
+                        RangerUserStore rangerUserStore = xUserMgr.getRangerUserStoreIfUpdated(lastKnownUserStoreVersion);
+
+                        if (rangerUserStore == null) {
+                            downloadedVersion = lastKnownUserStoreVersion;
+                            httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
+                            logMsg            = "No change since last update";
+                        } else {
+                            downloadedVersion = rangerUserStore.getUserStoreVersion();
+                            ret               = rangerUserStore;
+                            logMsg            = "Returning RangerUserStore version " + downloadedVersion;
+                        }
                     }
                 }
             } catch (Throwable excp) {
