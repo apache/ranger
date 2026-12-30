@@ -78,6 +78,13 @@ apply_ldap() {
   echo "Saving the current XML inside each container"
   backup_once ranger-usersync "$USERSYNC_XML"
 
+  echo "Waiting for slapd in local-ldap"
+  for _ in $(seq 1 30); do
+    docker exec local-ldap ldapsearch -x -H ldap://localhost -D "$LDAP_BIND_DN" \
+      -w "$LDAP_ADMIN_PASSWORD" -b "$LDAP_BASE" -s base >/dev/null 2>&1 && break
+    sleep 2
+  done
+
   echo "Seeding ldapuser1"
   docker exec -i local-ldap ldapadd -c -x \
     -D "$LDAP_BIND_DN" -w "$LDAP_ADMIN_PASSWORD" < "$LDIF" || true
@@ -100,6 +107,18 @@ apply_ldap() {
   set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.ldap.referral ignore
   set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.sleeptimeinmillisbetweensynccycle 1000
   set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.policymanager.testrun true
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.ldap.username.caseconversion lower
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.deletes.enabled true
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.deletes.frequency 1
+  # test profile: makes PolicyMgrUserGroupBuilder branches reachable without extra restarts
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.ldap.user.otherattributes mail
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.ldap.group.otherattributes description
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.ldap.groupname.caseconversion lower
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.group.based.role.assignment.rules \
+    '&ROLE_SYS_ADMIN:u:ugsync_roleadmin&ROLE_ADMIN_AUDITOR:g:ugsync_auditors'
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.name.validation.enabled true
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.mapping.username.regex 's/_ugsmap$//'
+  set_xml ranger-usersync "$USERSYNC_XML" ranger.usersync.policymanager.maxrecordsperapicall 5
 
   if docker exec ranger-usersync test -f /opt/ranger/.setupDone; then
     echo "Restarting the UserSync container so setup is skipped"

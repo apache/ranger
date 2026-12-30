@@ -17,14 +17,14 @@
 
 # All available test suites (pytest folders)
 
-ALL_TEST_SUITES=(rolerest xuserrest servicerest tagrest hdfs kms api api_tests hive hbase kafka)
+ALL_TEST_SUITES=(rolerest xuserrest servicerest tagrest hdfs kms api api_tests hive hbase kafka ldapusersync)
 
 # Test-only suites (no docker-compose file needed)
 TEST_ONLY_SUITES=(rolerest xuserrest servicerest tagrest api api_tests)
 
 # All optional containers (on top of base services) — shown in the containers prompt
 # Each maps to a docker-compose file and a set of archives to download.
-ALL_OPTIONAL_CONTAINERS=(hadoop hive hbase knox trino ozone kafka)
+ALL_OPTIONAL_CONTAINERS=(hadoop hive hbase knox trino ozone kafka ldap)
 
 #handle input
 DB_TYPE="${1:-}"
@@ -99,6 +99,11 @@ else
   else
     SELECTED_CONTAINERS=("${input_containers[@]}")
   fi
+fi
+
+# The ldapusersync suite runs against local-ldap, so bring that container up automatically.
+if [[ " ${EXTRA_SERVICES[*]} " == *" ldapusersync "* && " ${SELECTED_CONTAINERS[*]} " != *" ldap "* ]]; then
+  SELECTED_CONTAINERS+=(ldap)
 fi
 
 echo ""
@@ -235,6 +240,7 @@ for container in "${SELECTED_CONTAINERS[@]}"; do
     trino)  _add_compose "docker-compose.ranger-trino.yml" ;;
     ozone)  _add_compose "docker-compose.ranger-ozone.yml" ;;
     kafka)  _add_compose "docker-compose.ranger-kafka.yml" ;;
+    ldap)   _add_compose "docker-compose.local-ldap.yml" ;;
   esac
 done
 
@@ -252,6 +258,9 @@ if [[ "${AUDIT_INDEX_STORE}" != "none" ]]; then
   )
 fi
 
+if [[ " ${EXTRA_SERVICES[*]} " == *" ldapusersync "* ]]; then
+  ALL_SERVICES+=(ranger-usersync)
+fi
 # Add containers for selected optional services
 for container in "${SELECTED_CONTAINERS[@]}"; do
   case "$container" in
@@ -262,6 +271,7 @@ for container in "${SELECTED_CONTAINERS[@]}"; do
     trino)  ALL_SERVICES+=("ranger-trino") ;;
     ozone)  ALL_SERVICES+=("ozone-om" "ozone-scm" "ozone-datanode") ;;
     kafka)  ALL_SERVICES+=("ranger-kafka") ;;
+    ldap)   ALL_SERVICES+=("local-ldap") ;;
   esac
 done
 
@@ -404,8 +414,8 @@ fi
 
 if [[ "${CLEAN_CONTAINERS}" == "1" ]]; then
   echo "Cleaning up containers..."
-  docker stop $(docker ps -q --filter "name=ranger") 2>/dev/null || true
-  docker rm $(docker ps -aq --filter "name=ranger") 2>/dev/null || true
+  docker stop $(docker ps -q --filter "name=ranger" --filter "name=local-ldap") 2>/dev/null || true
+  docker rm $(docker ps -aq --filter "name=ranger" --filter "name=local-ldap") 2>/dev/null || true
 else
   echo "Skipping cleanup (CLEAN_CONTAINERS!=1)."
 fi
