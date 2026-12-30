@@ -566,8 +566,7 @@ public class UnixUserGroupBuilder implements UserGroupSource {
             LOG.debug("Adding extra groups");
 
             for (String group : groups) {
-                String   command = String.format(groupCmd, group);
-                String[] cmd     = new String[] {"bash", "-c", command};
+                String[] cmd     = new String[] {"getent", "group", group.trim()};
 
                 if (LOG.isDebugEnabled()) {
                     LOG.debug("Executing: {}", Arrays.toString(cmd));
@@ -584,7 +583,7 @@ public class UnixUserGroupBuilder implements UserGroupSource {
                     }
                 }
 
-                LOG.debug("bash -c {} for group {} returned {}", command, group, line);
+                LOG.debug("getent group {} returned {}", group, line);
 
                 parseMembers(line);
             }
