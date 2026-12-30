@@ -1,0 +1,8 @@
+{
+    "isEnabled": true,
+    "type": "tag",
+    "name": "test_tag_{random_str}",
+    "displayName": "test_tag_{random_str}",
+    "description": "Tag service for public API v2 tests",
+    "configs": {}
+}

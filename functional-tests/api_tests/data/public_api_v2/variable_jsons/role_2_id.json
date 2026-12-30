@@ -1,0 +1,19 @@
+{
+    "id": 2,
+    "isEnabled": true,
+    "name": "test_role_2_{random_str}",
+    "description": "Test role 2 for addUsersAndGroups testing with existing users",
+    "options": {},
+    "users": [
+        {
+            "name": "{user_1_name}",
+            "isAdmin": false
+        },
+        {
+            "name": "{user_2_name}",
+            "isAdmin": true
+        }
+    ],
+    "groups": [],
+    "roles": []
+}
