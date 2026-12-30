@@ -3700,6 +3700,32 @@ public class TestServiceREST {
     }
 
     @Test
+    public void test125bCreateServiceDeniesWhenSpnegoNonAdmin() throws Exception {
+        RangerService   rangerService  = rangerService();
+        XXServiceDef    xServiceDef    = serviceDef();
+        XXServiceDefDao xServiceDefDao = Mockito.mock(XXServiceDefDao.class);
+
+        RangerSecurityContext context = new RangerSecurityContext();
+        context.setUserSession(new UserSessionBase());
+        RangerContextHolder.setSecurityContext(context);
+        UserSessionBase session = ContextUtil.getCurrentUserSession();
+        session.setSpnegoEnabled(true);
+        session.setUserAdmin(false);
+        session.setKeyAdmin(false);
+        session.setXXPortalUser(new XXPortalUser());
+
+        Mockito.when(validatorFactory.getServiceValidator(svcStore)).thenReturn(serviceValidator);
+        Mockito.when(daoManager.getXXServiceDef()).thenReturn(xServiceDefDao);
+        Mockito.when(xServiceDefDao.findByName(rangerService.getType())).thenReturn(xServiceDef);
+        Mockito.doThrow(new WebApplicationException()).when(bizUtil).hasAdminPermissions("Services");
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.createService(rangerService));
+
+        Mockito.verify(bizUtil).hasAdminPermissions("Services");
+        Mockito.verify(svcStore, Mockito.never()).createService(Mockito.any());
+    }
+
+    @Test
     public void test126CreateServiceWithDisplayNameHandling() throws Exception {
         RangerService service = rangerService();
         service.setDisplayName(null); // Test null display name
