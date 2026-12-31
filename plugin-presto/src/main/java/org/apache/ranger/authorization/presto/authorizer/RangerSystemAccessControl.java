@@ -36,6 +36,7 @@ import org.apache.hadoop.security.UserGroupInformation;
 import org.apache.ranger.plugin.audit.RangerDefaultAuditHandler;
 import org.apache.ranger.plugin.model.RangerPolicy;
 import org.apache.ranger.plugin.model.RangerServiceDef;
+import org.apache.ranger.plugin.policyengine.RangerAccessRequest;
 import org.apache.ranger.plugin.policyengine.RangerAccessResult;
 import org.apache.ranger.plugin.service.RangerBasePlugin;
 import org.slf4j.Logger;
@@ -416,7 +417,13 @@ public class RangerSystemAccessControl implements SystemAccessControl {
     @Override
     public void checkCanSelectFromColumns(SystemSecurityContext context, CatalogSchemaTableName table, Set<String> columns) {
         for (RangerPrestoResource res : createResource(table, columns)) {
-            if (!hasPermission(res, context, PrestoAccessType.SELECT)) {
+            // An empty column set (for example SELECT COUNT(*)) reads no column values,
+            // so a SELECT grant on any column of the table should authorize it. Matching
+            // SELF_OR_DESCENDANTS lets column-level grants, including tag-based grants on
+            // a column, apply to the table-level request. Column-level denies are ignored
+            // for this check, so a deny on one column does not block the aggregate when a
+            // grant on some column allows it; denies on the table itself still apply.
+            if (!hasPermission(res, context, PrestoAccessType.SELECT, columns.isEmpty())) {
                 LOG.debug("RangerSystemAccessControl.checkCanSelectFromColumns({}) denied", table.getSchemaTableName().getTableName());
                 AccessDeniedException.denySelectColumns(table.getSchemaTableName().getTableName(), columns);
             }
@@ -671,9 +678,19 @@ public class RangerSystemAccessControl implements SystemAccessControl {
     }
 
     private boolean hasPermission(RangerPrestoResource resource, SystemSecurityContext context, PrestoAccessType accessType) {
+        return hasPermission(resource, context, accessType, false);
+    }
+
+    private boolean hasPermission(RangerPrestoResource resource, SystemSecurityContext context, PrestoAccessType accessType, boolean selfOrDescendants) {
         boolean                   ret     = false;
         RangerPrestoAccessRequest request = createAccessRequest(resource, context, accessType);
-        RangerAccessResult        result  = rangerPlugin.isAccessAllowed(request);
+
+        if (selfOrDescendants) {
+            request.setResourceMatchingScope(RangerAccessRequest.ResourceMatchingScope.SELF_OR_DESCENDANTS);
+            request.setIgnoreDescendantDeny(true);
+        }
+
+        RangerAccessResult result = rangerPlugin.isAccessAllowed(request);
 
         if (result != null && result.getIsAllowed()) {
             ret = true;
