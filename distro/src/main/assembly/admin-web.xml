@@ -38,17 +38,6 @@
     <moduleSet>
       <useAllReactorProjects>true</useAllReactorProjects>
       <includes>
-      </includes>
-      <binaries>
-        <outputDirectory>ews/ranger_jaas</outputDirectory>
-        <includeDependencies>false</includeDependencies>
-        <unpack>false</unpack>
-      </binaries>
-    </moduleSet>
-
-    <moduleSet>
-      <useAllReactorProjects>true</useAllReactorProjects>
-      <includes>
         <include>org.apache.ranger:ranger-hdfs-plugin</include>
       </includes>
       <binaries>
