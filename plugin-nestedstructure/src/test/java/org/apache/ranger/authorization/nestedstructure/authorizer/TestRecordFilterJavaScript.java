@@ -20,6 +20,7 @@
 package org.apache.ranger.authorization.nestedstructure.authorizer;
 
 import org.testng.Assert;
+import org.testng.SkipException;
 import org.testng.annotations.AfterTest;
 import org.testng.annotations.Test;
 
@@ -50,6 +51,25 @@ public class TestRecordFilterJavaScript {
     @Test
     public void testEngineAndContextAreCleared() {
         Assert.assertTrue(RecordFilterJavaScript.filterRow("user", "engine === null && context === null", TestJsonManipulator.bigTester));
+    }
+
+    @Test
+    public void testLoadIsCleared() {
+        if (!nashornPresent()) {
+            throw new SkipException("Nashorn is required");
+        }
+
+        Assert.assertTrue(RecordFilterJavaScript.filterRow("user", "load === null && loadWithNewGlobal === null", TestJsonManipulator.bigTester));
+    }
+
+    private static boolean nashornPresent() {
+        try {
+            Class.forName("jdk.nashorn.api.scripting.NashornScriptEngineFactory");
+
+            return true;
+        } catch (ClassNotFoundException excp) {
+            return false;
+        }
     }
 
     @AfterTest
