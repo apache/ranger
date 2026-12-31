@@ -18,7 +18,6 @@
 package org.apache.ranger.common;
 
 import com.fasterxml.jackson.core.JsonParseException;
-import org.apache.hadoop.util.HttpExceptionUtils;
 import org.springframework.stereotype.Component;
 
 import javax.ws.rs.core.Response;
@@ -35,6 +34,6 @@ import javax.ws.rs.ext.Provider;
 public class RangerJsonParserExceptionMapper implements ExceptionMapper<JsonParseException> {
     @Override
     public Response toResponse(JsonParseException excp) {
-        return HttpExceptionUtils.createJerseyExceptionResponse(Response.Status.BAD_REQUEST, excp);
+        return RESTErrorUtil.createJsonBadRequestResponse(excp);
     }
 }

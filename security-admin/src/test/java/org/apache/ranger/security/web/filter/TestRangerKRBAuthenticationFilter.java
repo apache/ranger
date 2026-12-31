@@ -24,10 +24,12 @@ import org.apache.hadoop.security.authentication.server.AuthenticationHandler;
 import org.apache.hadoop.security.authentication.server.AuthenticationToken;
 import org.apache.hadoop.security.authentication.util.RandomSignerSecretProvider;
 import org.apache.hadoop.security.authentication.util.Signer;
+import org.apache.hadoop.security.authorize.AuthorizationException;
 import org.apache.ranger.biz.SessionMgr;
 import org.apache.ranger.biz.UserMgr;
 import org.apache.ranger.common.PropertiesUtil;
 import org.apache.ranger.common.RangerConstants;
+import org.apache.ranger.plugin.util.JsonUtilsV2;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.MethodOrderer;
@@ -67,7 +69,10 @@ import java.util.Map;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.never;
@@ -475,7 +480,6 @@ public class TestRangerKRBAuthenticationFilter {
 
     @Test
     public void testProtectedDoFilter_trustedProxy_authorizationFails() throws Exception {
-        Assumptions.assumeTrue(false, "Skipped in this environment due to response writer issues");
         // Enable spnego and trusted proxy
         File kt = File.createTempFile("krb", ".keytab");
         kt.deleteOnExit();
@@ -489,6 +493,8 @@ public class TestRangerKRBAuthenticationFilter {
         HttpServletRequest req = Mockito.mock(HttpServletRequest.class);
         HttpServletResponse res = Mockito.mock(HttpServletResponse.class);
         FilterChain chain = Mockito.mock(FilterChain.class);
+        StringWriter body = new StringWriter();
+        when(res.getWriter()).thenReturn(new PrintWriter(body));
 
         // Provide cookie so userName is extracted
         when(res.containsHeader("Set-Cookie")).thenReturn(true);
@@ -506,8 +512,59 @@ public class TestRangerKRBAuthenticationFilter {
         // Execute
         filter.doFilter(chain, req, res);
 
-        // On authorization failure, the method returns early without delegating
+        // On authorization failure, the method writes a 403 RemoteException JSON payload and returns early
+        verify(res, times(1)).setStatus(HttpServletResponse.SC_FORBIDDEN);
+        verify(res, times(1)).setContentType("application/json");
         verify(chain, times(0)).doFilter(req, res);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = JsonUtilsV2.getMapper().readValue(body.toString(), Map.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> remoteException = (Map<String, Object>) payload.get("RemoteException");
+
+        assertNotNull(remoteException);
+        assertEquals(AuthorizationException.class.getSimpleName(), remoteException.get("exception"));
+        assertEquals(AuthorizationException.class.getName(), remoteException.get("javaClassName"));
+        assertNotNull(remoteException.get("message"));
+        assertFalse(remoteException.get("message").toString().contains(System.lineSeparator()));
+    }
+
+    @Test
+    public void testWriteServletExceptionResponse_formatsSingleLineAndNullMessage() throws Exception {
+        HttpServletResponse res = Mockito.mock(HttpServletResponse.class);
+        StringWriter body = new StringWriter();
+        when(res.getWriter()).thenReturn(new PrintWriter(body));
+
+        AuthorizationException multiline = new AuthorizationException("denied" + System.lineSeparator() + "extra detail");
+        RangerKRBAuthenticationFilter.writeServletExceptionResponse(res, HttpServletResponse.SC_FORBIDDEN, multiline);
+
+        verify(res, times(1)).setStatus(HttpServletResponse.SC_FORBIDDEN);
+        verify(res, times(1)).setContentType("application/json");
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = JsonUtilsV2.getMapper().readValue(body.toString(), Map.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> remoteException = (Map<String, Object>) payload.get("RemoteException");
+
+        assertEquals("denied", remoteException.get("message"));
+        assertEquals(AuthorizationException.class.getSimpleName(), remoteException.get("exception"));
+        assertEquals(AuthorizationException.class.getName(), remoteException.get("javaClassName"));
+
+        HttpServletResponse nullRes = Mockito.mock(HttpServletResponse.class);
+        StringWriter nullBody = new StringWriter();
+        when(nullRes.getWriter()).thenReturn(new PrintWriter(nullBody));
+
+        RangerKRBAuthenticationFilter.writeServletExceptionResponse(nullRes, HttpServletResponse.SC_FORBIDDEN, new AuthorizationException((String) null));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> nullPayload = JsonUtilsV2.getMapper().readValue(nullBody.toString(), Map.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> nullRemoteException = (Map<String, Object>) nullPayload.get("RemoteException");
+
+        assertTrue(nullRemoteException.containsKey("message"));
+        assertNull(nullRemoteException.get("message"));
+        assertEquals(AuthorizationException.class.getSimpleName(), nullRemoteException.get("exception"));
+        assertEquals(AuthorizationException.class.getName(), nullRemoteException.get("javaClassName"));
     }
 
     @Test

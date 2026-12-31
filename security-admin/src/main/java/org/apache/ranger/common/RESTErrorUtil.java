@@ -19,6 +19,7 @@
 
 package org.apache.ranger.common;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.ranger.admin.client.datatype.RESTResponse;
 import org.apache.ranger.view.VXMessage;
 import org.apache.ranger.view.VXResponse;
@@ -28,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import javax.ws.rs.WebApplicationException;
+import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 
 import java.text.DateFormat;
@@ -35,7 +37,9 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Component
 public class RESTErrorUtil {
@@ -45,6 +49,24 @@ public class RESTErrorUtil {
 
     @Autowired
     StringUtil stringUtil;
+
+    public static Map<String, Map<String, String>> createRemoteExceptionMap(Throwable exception) {
+        Map<String, String> error = new LinkedHashMap<>();
+
+        // Keep the existing RemoteException payload format expected by REST and trusted-proxy clients.
+        error.put("message", StringUtils.substringBefore(exception.getMessage(), System.lineSeparator()));
+        error.put("exception", exception.getClass().getSimpleName());
+        error.put("javaClassName", exception.getClass().getName());
+
+        return Collections.singletonMap("RemoteException", error);
+    }
+
+    static Response createJsonBadRequestResponse(Exception exception) {
+        return Response.status(Response.Status.BAD_REQUEST)
+                .type(MediaType.APPLICATION_JSON_TYPE)
+                .entity(createRemoteExceptionMap(exception))
+                .build();
+    }
 
     public WebApplicationException createRESTException(VXResponse gjResponse) {
         Response                errorResponse = Response.status(javax.servlet.http.HttpServletResponse.SC_BAD_REQUEST).entity(gjResponse).build();

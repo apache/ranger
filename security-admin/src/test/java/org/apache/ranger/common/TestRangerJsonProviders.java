@@ -29,6 +29,9 @@ import javax.ws.rs.core.Response;
 import javax.ws.rs.ext.Provider;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 class TestRangerJsonProviders {
     @Test
@@ -98,17 +101,32 @@ class TestRangerJsonProviders {
     @Test
     void testJsonParserExceptionMapperReturnsBadRequest() {
         RangerJsonParserExceptionMapper mapper = new RangerJsonParserExceptionMapper();
-        JsonParseException              ex     = new JsonParseException(null, "bad");
-        Response                        r      = mapper.toResponse(ex);
-        Assertions.assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), r.getStatus());
+        JsonParseException              ex     = new JsonParseException(null, "bad" + System.lineSeparator() + "additional detail");
+
+        assertRemoteException(mapper.toResponse(ex), ex, "bad");
+    }
+
+    @Test
+    void testJsonParserExceptionMapperPreservesFallbackMessage() {
+        RangerJsonParserExceptionMapper mapper = new RangerJsonParserExceptionMapper();
+        JsonParseException              ex     = new JsonParseException(null);
+
+        assertRemoteException(mapper.toResponse(ex), ex, "N/A");
     }
 
     @Test
     void testJsonMappingExceptionMapperReturnsBadRequest() {
         RangerJsonMappingExceptionMapper mapper = new RangerJsonMappingExceptionMapper();
         JsonMappingException             ex     = JsonMappingException.fromUnexpectedIOE(new IOException("bad"));
-        Response                         r      = mapper.toResponse(ex);
-        Assertions.assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), r.getStatus());
+
+        assertRemoteException(mapper.toResponse(ex), ex, ex.getMessage());
+    }
+
+    @Test
+    void testCreateJsonBadRequestResponseHandlesNullMessage() {
+        Exception ex = new Exception();
+
+        assertRemoteException(RESTErrorUtil.createJsonBadRequestResponse(ex), ex, null);
     }
 
     @Test
@@ -134,5 +152,17 @@ class TestRangerJsonProviders {
         // Clean up
         configuredClient.close();
         builderClient.close();
+    }
+
+    private static void assertRemoteException(Response response, Exception exception, String message) {
+        Map<String, String> error = new LinkedHashMap<>();
+
+        error.put("message", message);
+        error.put("exception", exception.getClass().getSimpleName());
+        error.put("javaClassName", exception.getClass().getName());
+
+        Assertions.assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+        Assertions.assertEquals(MediaType.APPLICATION_JSON_TYPE, response.getMediaType());
+        Assertions.assertEquals(Collections.singletonMap("RemoteException", error), response.getEntity());
     }
 }
