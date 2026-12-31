@@ -1,0 +1,26 @@
+{
+    "id": 2,
+    "isEnabled": true,
+    "name": "abc_{random_str}",
+    "services": {
+        "{hdfs_repo_name}": {
+            "resources": [
+                {
+                    "path": [
+                        "abc_{random_str}"
+                    ]
+                }
+            ]
+        }
+    },
+    "tagServices": [],
+    "adminUsers": [
+        "admin"
+    ],
+    "adminUserGroups": [],
+    "auditUsers": [
+        "admin"
+    ],
+    "auditUserGroups": [],
+    "description": ""
+}

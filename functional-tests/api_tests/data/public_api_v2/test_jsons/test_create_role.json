@@ -1,0 +1,14 @@
+{
+    "id": 1,
+    "isEnabled": true,
+    "name": "test_role_{random_str}",
+    "options": {},
+    "users": [
+        {
+            "name": "{user_1_name}",
+            "isAdmin": false
+        }
+    ],
+    "groups": [],
+    "roles": []
+}

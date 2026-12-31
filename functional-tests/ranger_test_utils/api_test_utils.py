@@ -192,7 +192,7 @@ def check_if_response_list_contains_expected_obj(response_list, expected_obj):
     assert is_expected_obj_found, "Expected response obj not found"
 
 
-def _delete_user_if_exists(username):
+def delete_user_if_exists(username):
     request_url = base_url + "/xusers/users/userName/{}".format(username)
     resp = requests.get(request_url, auth=admin_auth, verify=False, headers=headers)
     if resp.status_code == 200:
@@ -201,13 +201,22 @@ def _delete_user_if_exists(username):
         assert resp.status_code == 204, "Existing user deletion failed"
 
 
+def delete_group_if_exists(group_name):
+    request_url = base_url + "/xusers/groups/groupName/{}".format(group_name)
+    resp = requests.get(request_url, auth=admin_auth, verify=False, headers=headers)
+    if resp.status_code == 200:
+        delete_url = request_url + "?forceDelete=true"
+        resp = requests.delete(delete_url, verify=False, auth=admin_auth, headers=headers)
+        assert resp.status_code == 204, "Existing group deletion failed"
+
+
 def create_required_test_users():
     """Create ``user_role_test_user`` and ``auditor_role_test_user`` for role API tests."""
     for username, role in (
         (user_role_user, "ROLE_USER"),
         (auditor_role_test_user, "ROLE_ADMIN_AUDITOR"),
     ):
-        _delete_user_if_exists(username)
+        delete_user_if_exists(username)
 
         request_payload = {
             "name": username,
@@ -570,6 +579,7 @@ __all__ = [
     "create_custom_role",
     "create_custom_user",
     "create_kmsauditor_test_user",
+    "delete_group_if_exists",
     "create_required_test_users",
     "getEnv",
     "get_expected_response_data",

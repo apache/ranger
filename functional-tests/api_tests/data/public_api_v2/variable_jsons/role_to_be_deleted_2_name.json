@@ -1,0 +1,8 @@
+{
+    "id": 1,
+    "name": "test_role_{random_str}",
+    "options": {},
+    "users": [],
+    "groups": [],
+    "roles": []
+}

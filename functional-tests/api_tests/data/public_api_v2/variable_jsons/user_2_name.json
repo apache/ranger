@@ -1,0 +1,13 @@
+{
+    "name": "test_user_2_{random_str}",
+    "firstName": "test_user_2_first_name_{random_str}",
+    "lastName": "test_user_2_last_name_{random_str}",
+    "password": "Password@123",
+    "description": "Description for test user 2 {random_str}",
+    "status": 1,
+    "isVisible": 1,
+    "userSource": 0,
+    "userRoleList": [
+        "ROLE_USER"
+    ]
+}

@@ -1,0 +1,32 @@
+{
+    "id": 2,
+    "isEnabled": true,
+    "name": "employee_zone_{random_str}",
+    "services": {
+        "{hbase_repo_name}": {
+            "resources": [
+                {
+                    "table": [
+                        "employee_{random_str}"
+                    ],
+                    "column-family": [
+                        "personal_{random_str}"
+                    ],
+                    "column": [
+                        "*"
+                    ]
+                }
+            ]
+        }
+    },
+    "tagServices": [],
+    "adminUsers": [
+        "admin"
+    ],
+    "adminUserGroups": [],
+    "auditUsers": [
+        "admin"
+    ],
+    "auditUserGroups": [],
+    "description": ""
+}
