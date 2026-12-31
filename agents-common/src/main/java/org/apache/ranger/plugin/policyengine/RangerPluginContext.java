@@ -66,6 +66,10 @@ public class RangerPluginContext {
         return config.getClusterType();
     }
 
+    public String getAppType() {
+        return config.getAppId();
+    }
+
     public RangerAuthContext getAuthContext() {
         return authContext;
     }

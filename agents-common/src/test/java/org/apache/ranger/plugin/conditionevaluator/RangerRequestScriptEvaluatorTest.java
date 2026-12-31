@@ -21,11 +21,13 @@ package org.apache.ranger.plugin.conditionevaluator;
 
 import org.apache.ranger.authorization.utils.TestStringUtil;
 import org.apache.ranger.plugin.contextenricher.RangerTagForEval;
+import org.apache.ranger.plugin.model.RangerServiceDef;
 import org.apache.ranger.plugin.model.RangerTag;
 import org.apache.ranger.plugin.policyengine.RangerAccessRequest;
 import org.apache.ranger.plugin.policyengine.RangerAccessRequestImpl;
 import org.apache.ranger.plugin.policyengine.RangerAccessResource;
 import org.apache.ranger.plugin.policyengine.RangerRequestScriptEvaluator;
+import org.apache.ranger.plugin.policyengine.RangerTagAccessRequest;
 import org.apache.ranger.plugin.policyresourcematcher.RangerPolicyResourceMatcher;
 import org.apache.ranger.plugin.util.RangerAccessRequestUtil;
 import org.apache.ranger.plugin.util.RangerUserStore;
@@ -122,6 +124,7 @@ public class RangerRequestScriptEvaluatorTest {
 
         Assertions.assertTrue((Boolean) evaluator.evaluateScript("REQ.accessType == 'select'"), "test: REQ.accessTyp is 'select'");
         Assertions.assertTrue((Boolean) evaluator.evaluateScript("REQ.action == 'query'"), "test: REQ.action is 'query'");
+        Assertions.assertTrue((Boolean) evaluator.evaluateScript("REQ.appType == 'hiveMetastore'"), "test: REQ.appType is 'hiveMetastore'");
 
         Assertions.assertTrue((Boolean) evaluator.evaluateScript("RES._ownerUser == 'testUser'"), "test: RES._ownerUser is 'testUser'");
         Assertions.assertTrue((Boolean) evaluator.evaluateScript("RES.database == 'db1'"), "test: RES.database is 'db1'");
@@ -263,6 +266,20 @@ public class RangerRequestScriptEvaluatorTest {
         Assertions.assertEquals("'CA'", evaluator.evaluateScript("GET_USER_ATTR_Q('state', null, '|')"), "GET_USER_ATTR_Q('state', null, '|')");
         Assertions.assertEquals("CA", evaluator.evaluateScript("GET_USER_ATTR_Q('state', null, ',', null)"), "GET_USER_ATTR_Q('state', null, ',', null)");
         Assertions.assertEquals("{CA}", evaluator.evaluateScript("GET_USER_ATTR_Q('state', null, ',', '{', '}')"), "GET_USER_ATTR_Q('state', null, ',', '{', '}')");
+    }
+
+    @Test
+    public void testTagAccessRequestPreservesAppType() {
+        RangerTag                    rangerTag  = new RangerTag("PII", Collections.emptyMap());
+        RangerTagForEval             tag        = new RangerTagForEval(rangerTag, RangerPolicyResourceMatcher.MatchType.SELF);
+        RangerAccessRequest          request    = createRequest("test-user", Collections.emptySet(), Collections.emptySet(),
+                Collections.singletonList(rangerTag));
+        RangerTagAccessRequest       tagRequest = new RangerTagAccessRequest(tag, new RangerServiceDef(), request);
+        RangerRequestScriptEvaluator evaluator  = new RangerRequestScriptEvaluator(tagRequest, scriptEngine);
+
+        Assertions.assertEquals("hiveMetastore", tagRequest.getAppType());
+        Assertions.assertTrue((Boolean) evaluator.evaluateScript("REQ.appType == 'hiveMetastore'"),
+                "test: tag REQ.appType is 'hiveMetastore'");
     }
 
     @Test
@@ -681,6 +698,7 @@ public class RangerRequestScriptEvaluatorTest {
         request.setResourceMatchingScope(RangerAccessRequest.ResourceMatchingScope.SELF);
         request.setAccessType("select");
         request.setAction("query");
+        request.setAppType("hiveMetastore");
         request.setUser(userName);
         request.setUserGroups(userGroups);
         request.setUserRoles(userRoles);

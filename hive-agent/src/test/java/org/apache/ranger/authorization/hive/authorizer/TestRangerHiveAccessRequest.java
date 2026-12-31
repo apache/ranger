@@ -104,6 +104,7 @@ public class TestRangerHiveAccessRequest {
         roles.add("r1");
 
         RangerHiveAccessRequest req = new RangerHiveAccessRequest(resource, "u1", groups, roles, ACTION_TYPE_METADATA_OPERATION, HiveAccessType.SELECT, mockAuthzContext, mockSessionContext);
+        req.setAppType("hiveMetastore");
         req.setClusterName("cl1");
         req.setClusterType("test");
 
@@ -122,6 +123,7 @@ public class TestRangerHiveAccessRequest {
         assertEquals(req.getClientType(), copy.getClientType());
         assertEquals(req.getSessionId(), copy.getSessionId());
         assertEquals(req.getHiveAccessType(), copy.getHiveAccessType());
+        assertEquals(req.getAppType(), copy.getAppType());
         assertEquals(req.getClusterName(), copy.getClusterName());
         assertEquals(req.getClusterType(), copy.getClusterType());
     }

@@ -70,6 +70,7 @@ public class RangerCommonConstants {
     public static final String  SCRIPT_FIELD_ACCESS_TIME                             = "accessTime";
     public static final String  SCRIPT_FIELD_ACCESS_TYPE                             = "accessType";
     public static final String  SCRIPT_FIELD_ACTION                                  = "action";
+    public static final String  SCRIPT_FIELD_APP_TYPE                                = "appType";
     public static final String  SCRIPT_FIELD_CLIENT_IP_ADDRESS                       = "clientIPAddress";
     public static final String  SCRIPT_FIELD_CLIENT_TYPE                             = "clientType";
     public static final String  SCRIPT_FIELD_CLUSTER_NAME                            = "clusterName";

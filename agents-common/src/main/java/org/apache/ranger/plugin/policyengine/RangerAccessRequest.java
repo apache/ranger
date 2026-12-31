@@ -62,6 +62,8 @@ public interface RangerAccessRequest {
 
     String getSessionId();
 
+    String getAppType();
+
     String getClusterName();
 
     String getClusterType();

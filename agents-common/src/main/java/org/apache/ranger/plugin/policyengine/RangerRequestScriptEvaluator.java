@@ -60,6 +60,7 @@ import java.util.stream.Collectors;
 import static org.apache.ranger.plugin.util.RangerCommonConstants.SCRIPT_FIELD_ACCESS_TIME;
 import static org.apache.ranger.plugin.util.RangerCommonConstants.SCRIPT_FIELD_ACCESS_TYPE;
 import static org.apache.ranger.plugin.util.RangerCommonConstants.SCRIPT_FIELD_ACTION;
+import static org.apache.ranger.plugin.util.RangerCommonConstants.SCRIPT_FIELD_APP_TYPE;
 import static org.apache.ranger.plugin.util.RangerCommonConstants.SCRIPT_FIELD_ATTR;
 import static org.apache.ranger.plugin.util.RangerCommonConstants.SCRIPT_FIELD_CLIENT_IP_ADDRESS;
 import static org.apache.ranger.plugin.util.RangerCommonConstants.SCRIPT_FIELD_CLIENT_TYPE;
@@ -908,6 +909,7 @@ public final class RangerRequestScriptEvaluator implements AutoCloseable {
 
         request.put(SCRIPT_FIELD_ACCESS_TYPE, accessRequest.getAccessType());
         request.put(SCRIPT_FIELD_ACTION, accessRequest.getAction());
+        request.put(SCRIPT_FIELD_APP_TYPE, accessRequest.getAppType());
         request.put(SCRIPT_FIELD_CLIENT_IP_ADDRESS, accessRequest.getClientIPAddress());
         request.put(SCRIPT_FIELD_CLIENT_TYPE, accessRequest.getClientType());
         request.put(SCRIPT_FIELD_CLUSTER_NAME, accessRequest.getClusterName());

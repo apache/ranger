@@ -99,6 +99,10 @@ public class RangerDefaultRequestProcessor implements RangerAccessRequestProcess
             }
 
             if (pluginContext != null) {
+                if (reqImpl.getAppType() == null) {
+                    reqImpl.setAppType(pluginContext.getAppType());
+                }
+
                 if (reqImpl.getClusterName() == null) {
                     reqImpl.setClusterName(pluginContext.getClusterName());
                 }

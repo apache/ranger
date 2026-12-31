@@ -127,6 +127,11 @@ public class RangerAccessRequestReadOnly implements RangerAccessRequest {
     }
 
     @Override
+    public String getAppType() {
+        return source.getAppType();
+    }
+
+    @Override
     public String getClusterName() {
         return source.getClusterName();
     }

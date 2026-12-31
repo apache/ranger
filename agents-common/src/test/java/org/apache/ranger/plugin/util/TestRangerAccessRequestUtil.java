@@ -225,6 +225,11 @@ public class TestRangerAccessRequestUtil {
                 return null;
             }
 
+            @Override
+            public String getAppType() {
+                return null;
+            }
+
             public String getClusterName() {
                 return null;
             }
