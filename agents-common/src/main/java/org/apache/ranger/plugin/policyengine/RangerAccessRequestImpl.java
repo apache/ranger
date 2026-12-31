@@ -52,6 +52,7 @@ public class RangerAccessRequestImpl implements RangerAccessRequest {
     private String               requestData;
     private String               sessionId;
     private Map<String, Object>  context;
+    private String               appType;
     private String               clusterName;
     private String               clusterType;
     private Boolean              isDescendantDenyIgnored = true;
@@ -82,6 +83,7 @@ public class RangerAccessRequestImpl implements RangerAccessRequest {
         setRequestData(null);
         setSessionId(null);
         setContext(null);
+        setAppType(null);
         setClusterName(null);
         setIgnoreDescendantDeny(null);
     }
@@ -100,6 +102,7 @@ public class RangerAccessRequestImpl implements RangerAccessRequest {
         setRequestData(request.getRequestData());
         setSessionId(request.getSessionId());
         setContext(request.getContext());
+        setAppType(request.getAppType());
         setClusterName(request.getClusterName());
         setResourceMatchingScope(request.getResourceMatchingScope());
         setResourceElementMatchingScopes(request.getResourceElementMatchingScopes());
@@ -190,6 +193,15 @@ public class RangerAccessRequestImpl implements RangerAccessRequest {
 
     public void setSessionId(String sessionId) {
         this.sessionId = sessionId;
+    }
+
+    @Override
+    public String getAppType() {
+        return appType;
+    }
+
+    public void setAppType(String appType) {
+        this.appType = appType;
     }
 
     public String getClusterName() {
@@ -400,6 +412,7 @@ public class RangerAccessRequestImpl implements RangerAccessRequest {
         sb.append("action={").append(action).append("} ");
         sb.append("requestData={").append(requestData).append("} ");
         sb.append("sessionId={").append(sessionId).append("} ");
+        sb.append("appType={").append(appType).append("} ");
         sb.append("resourceMatchingScope={").append(resourceMatchingScope).append("} ");
         sb.append("resourceElementMatchingScopes={").append(resourceElementMatchingScopes).append("} ");
         sb.append("clusterName={").append(clusterName).append("} ");

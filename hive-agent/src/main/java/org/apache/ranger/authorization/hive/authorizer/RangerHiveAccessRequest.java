@@ -115,6 +115,7 @@ public class RangerHiveAccessRequest extends RangerAccessRequestImpl {
 
         ret.accessType = accessType;
 
+        ret.setAppType(getAppType());
         ret.setClusterName(getClusterName());
         ret.setClusterType(getClusterType());
 

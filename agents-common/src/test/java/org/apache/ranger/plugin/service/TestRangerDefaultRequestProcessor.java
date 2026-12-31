@@ -154,6 +154,7 @@ public class TestRangerDefaultRequestProcessor {
 
         RangerPluginContext mockPluginCtx = Mockito.mock(RangerPluginContext.class);
         Mockito.when(mockPluginCtx.getConfig()).thenReturn(mockCfg);
+        Mockito.when(mockPluginCtx.getAppType()).thenReturn("hiveServer2");
         Mockito.when(mockPluginCtx.getClusterName()).thenReturn("clX");
         Mockito.when(mockPluginCtx.getClusterType()).thenReturn("typeY");
 
@@ -191,6 +192,7 @@ public class TestRangerDefaultRequestProcessor {
 
         assertEquals("clX", req.getClusterName());
         assertEquals("typeY", req.getClusterType());
+        assertEquals("hiveServer2", req.getAppType());
         assertEquals("user1@example.com", req.getUser());
         assertNotNull(req.getUserGroups());
         assertTrue(req.getUserGroups().contains("g0"));
@@ -213,6 +215,7 @@ public class TestRangerDefaultRequestProcessor {
 
         RangerPluginContext mockPluginCtx = Mockito.mock(RangerPluginContext.class);
         Mockito.when(mockPluginCtx.getConfig()).thenReturn(mockCfg);
+        Mockito.when(mockPluginCtx.getAppType()).thenReturn("hiveMetastore");
         Mockito.when(mockPluginCtx.getClusterName()).thenReturn("clA");
         Mockito.when(mockPluginCtx.getClusterType()).thenReturn("typeB");
 
@@ -303,6 +306,7 @@ public class TestRangerDefaultRequestProcessor {
 
         RangerPluginContext mockPluginCtx = Mockito.mock(RangerPluginContext.class);
         Mockito.when(mockPluginCtx.getConfig()).thenReturn(mockCfg);
+        Mockito.when(mockPluginCtx.getAppType()).thenReturn("impala");
         Mockito.when(mockPluginCtx.getClusterName()).thenReturn("clZ");
         Mockito.when(mockPluginCtx.getClusterType()).thenReturn("typeZ");
 
@@ -538,6 +542,7 @@ public class TestRangerDefaultRequestProcessor {
 
         RangerPluginContext pluginContext = Mockito.mock(RangerPluginContext.class);
         Mockito.when(pluginContext.getConfig()).thenReturn(config);
+        Mockito.when(pluginContext.getAppType()).thenReturn("hiveServer2");
         Mockito.when(pluginContext.getClusterName()).thenReturn("clA");
         Mockito.when(pluginContext.getClusterType()).thenReturn("typeB");
 

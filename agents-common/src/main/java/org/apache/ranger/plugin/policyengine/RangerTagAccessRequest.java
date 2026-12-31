@@ -55,6 +55,7 @@ public class RangerTagAccessRequest extends RangerAccessRequestImpl {
         }
         super.setContext(requestContext);
 
+        super.setAppType(request.getAppType());
         super.setClientType(request.getClientType());
         super.setClientIPAddress(request.getClientIPAddress());
         super.setRemoteIPAddress(request.getRemoteIPAddress());

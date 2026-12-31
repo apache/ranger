@@ -121,6 +121,11 @@ public class RangerAccessRequestWrapper implements RangerAccessRequest {
     }
 
     @Override
+    public String getAppType() {
+        return request.getAppType();
+    }
+
+    @Override
     public String getClusterName() {
         return request.getClusterName();
     }
