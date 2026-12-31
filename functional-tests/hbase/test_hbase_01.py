@@ -33,12 +33,13 @@ from ranger_test_utils.hbase_utils import (
     prepare_hbase_test_table,
     wait_for_hbase_policy_propagation,
 )
-from ranger_test_utils.hive_utils import delete_policies_by_id, set_all_policies_enabled
 from ranger_test_utils.plugin_enforcement_utils import (
     configure_test_logging,
     create_ranger_admin_session,
     logger,
+    set_all_policies_enabled,
 )
+from ranger_test_utils.utils import delete_policies_by_id
 
 pytestmark = pytest.mark.hbase
 

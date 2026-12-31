@@ -13,21 +13,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""HDFS Docker helpers for Ranger functional-tests (dfs + plugin enforcement)."""
+"""HDFS Docker helpers and declarative plugin scenarios (dfs, policies, ``HdfsPluginTest``)."""
 
-import socket
 import subprocess
 import tempfile
 import time
 
 import pytest
 
+from ranger_test_utils.plugin_enforcement_utils import (
+    logger as plugin_enforcement_logger,
+    normalize_audit_log_filter,
+    set_all_policies_enabled,
+)
 from ranger_test_utils.utils import (
     POLICY_URL,
     assert_http_ok,
+    delete_policies_by_id,
     get_test_logger,
+    log_testcase_begin,
     perm_map_list_to_policy_items,
 )
+from ranger_test_utils.utils import unique_suffix
+from ranger_test_utils.access_audit_utils import begin_access_audit_capture
 
 logger = get_test_logger(__name__)
 
@@ -72,13 +80,24 @@ def _container_running(name):
     return container.status == "running"
 
 
-def _namenode_rpc_port_open(host="127.0.0.1", port=9000, timeout=2.0):
-    """NameNode RPC — published by docker-compose.ranger-hadoop.yml (9000:9000)."""
+def _namenode_rpc_port_open(timeout=2.0):
+    """NameNode RPC inside ranger-hadoop (fs.defaultFS hdfs://ranger-hadoop.rangernw:9000).
+
+    Compose does not publish 9000 to the host. Plugin tests run ``hdfs`` in the
+    container, and the NameNode listens on the container hostname, not 127.0.0.1.
+    """
     try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
+        hadoop = get_docker_client().containers.get(HADOOP_CONTAINER)
+    except Exception:
         return False
+    seconds = max(1, int(timeout))
+    probe = (
+        "timeout "
+        + str(seconds)
+        + " bash -c 'echo >/dev/tcp/ranger-hadoop.rangernw/9000'"
+    )
+    exit_code, _ = hadoop.exec_run(["bash", "-c", probe], user="root")
+    return exit_code == 0
 
 
 def preflight_hdfs_plugin_stack():
@@ -94,8 +113,9 @@ def preflight_hdfs_plugin_stack():
 
     if not _namenode_rpc_port_open():
         pytest.skip(
-            "HDFS NameNode RPC is not accepting connections on localhost:9000 "
-            "(is ranger-hadoop up and healthy? export SELECTED_CONTAINERS=hadoop)."
+            "HDFS NameNode RPC is not accepting connections on "
+            "ranger-hadoop.rangernw:9000 inside ranger-hadoop "
+            "(is ranger-hadoop healthy? export SELECTED_CONTAINERS=hadoop)."
         )
 
 
@@ -299,3 +319,304 @@ def create_hdfs_policy(session, payload):
 def wait_for_hdfs_policy_propagation(seconds=POLICY_PROPAGATION_SLEEP_SEC):
     logger.info("Waiting %ss for HDFS plugin policy propagation", seconds)
     time.sleep(seconds)
+
+
+def _dfs_subcommand(hdfs_cmd):
+    """Accept ranger-qe ``dfs -mkdir ...`` or the subcommand ``-mkdir ...``."""
+    cmd = hdfs_cmd.strip()
+    if cmd.startswith("hdfs "):
+        cmd = cmd[len("hdfs "):].strip()
+    if cmd.startswith("dfs "):
+        cmd = cmd[len("dfs "):].strip()
+    if not cmd:
+        raise ValueError("HDFS command is empty: " + str(hdfs_cmd))
+    return cmd
+
+
+def execute_hdfs_test(
+    hdfs_cmd,
+    username,
+    *,
+    admin_session=None,
+    verify_output_contains=None,
+    verify_output_not_contains=None,
+    audit_filter=None,
+    expect_audit_event=True,
+    repo_name=HDFS_SERVICE_NAME,
+    service_user=False,
+):
+    """
+    Run ``hdfs dfs`` as ``username``, assert on CLI output, optionally validate access audits.
+
+    Authorization denials are non-zero exits, so the command is not failed before the
+    output assertions. Audit capture follows Hive/HBase: only when ``audit_filter`` is set.
+    """
+
+
+    audit_capture = None
+    if (
+        audit_filter is not None
+        and admin_session is not None
+        and not service_user
+    ):
+        audit_capture = begin_access_audit_capture(
+            admin_session,
+            repo_name,
+            username,
+        )
+
+    exit_code, output = run_hdfs_dfs(
+        username,
+        _dfs_subcommand(hdfs_cmd),
+        service_user=service_user,
+        fail_on_error=False,
+    )
+
+    if verify_output_contains is not None:
+        assert verify_output_contains in output, (
+            "Expected text not found in HDFS output; exit_code="
+            + str(exit_code)
+            + " output="
+            + output
+        )
+    if verify_output_not_contains is not None:
+        assert verify_output_not_contains not in output, (
+            "Unexpected text in HDFS output; exit_code="
+            + str(exit_code)
+            + " output="
+            + output
+        )
+
+    if audit_capture is not None:
+        audit_capture.verify(
+            audit_filter,
+            expect_audit_event=expect_audit_event,
+        )
+
+    return exit_code, output
+
+
+class HdfsPluginTestContext:
+    """
+    Per-module HDFS context, same role as ranger-qe ``XAHDFSTestCase``.
+
+    ``USER_USER1`` is ``hrt_21`` (Ranger group finance). ``USER_USER2`` is ``hrt_22``
+    (Ranger group audit). Ranger users and Hadoop keytabs come from the plugin session.
+    Module setup calls the methods below instead of importing each helper.
+    """
+
+    USER_USER1 = USER_FINANCE
+    USER_USER2 = USER_AUDIT
+    USER_FINANCE = USER_FINANCE
+    USER_AUDIT = USER_AUDIT
+    GROUP_FINANCE = GROUP_FINANCE
+    GROUP_AUDIT = GROUP_AUDIT
+    PERMISSION_DENIED_STR = HDFS_AUTHZ_DENIED_SUBSTR
+
+    result_denied = "0"
+    result_allowed = "1"
+
+    access_type = {
+        "READ": "read",
+        "WRITE": "write",
+        "EXECUTE": "execute",
+        "MKDIRS": "mkdirs",
+        "CREATE": "create",
+    }
+
+    def __init__(self):
+        self.admin_session = None
+        self.repo_name = HDFS_SERVICE_NAME
+        self.policy_ids = []
+        self.run_suffix = None
+        self.demo_base = None
+        self.demo_data = None
+        self.local_staging_root = "/tmp/ranger-ft/demo/data"
+        self.local_finance_file = self.local_staging_root + "/filefinance.txt"
+        self.local_audit_file = self.local_staging_root + "/fileaudit.txt"
+
+    def set_up_module(self, admin_session):
+        """Preflight the Hadoop stack and keep the Ranger admin session."""
+        preflight_hdfs_plugin_stack()
+        self.admin_session = admin_session
+
+    def prepare_os_users(self):
+        """Unix primary groups for UGI, plus local files for copyFromLocal."""
+        hadoop = get_docker_client().containers.get(HADOOP_CONTAINER)
+        logger.info("Aligning Hadoop OS primary groups for HDFS group mapping")
+        ensure_unix_user_with_primary_group(hadoop, self.USER_USER1, self.GROUP_FINANCE)
+        ensure_unix_user_with_primary_group(hadoop, self.USER_USER2, self.GROUP_AUDIT)
+
+        logger.info("Staging local copyFromLocal sources under %s", self.local_staging_root)
+        hadoop.exec_run("rm -rf /tmp/ranger-ft", user="root")
+        hadoop.exec_run("mkdir -p " + self.local_staging_root, user="root")
+        for filename in ("filefinance.txt", "fileaudit.txt"):
+            path = self.local_staging_root + "/" + filename
+            hadoop.exec_run(
+                'bash -c "echo test content > ' + path + '"',
+                user="root",
+            )
+            hadoop.exec_run("chmod a+r " + path, user="root")
+
+    def prepare_demo_paths(self):
+        self.run_suffix = unique_suffix(4)
+        self.demo_base = "/demo_" + self.run_suffix
+        self.demo_data = self.demo_base + "/data_" + self.run_suffix
+        logger.info(
+            "Test HDFS paths: demo_base=%s demo_data=%s",
+            self.demo_base,
+            self.demo_data,
+        )
+        return self.demo_base, self.demo_data
+
+    def disable_existing_policies(self):
+        logger.info("Disabling existing policies on %s", self.repo_name)
+        set_all_policies_enabled(self.admin_session, False, self.repo_name)
+
+    def enable_existing_policies(self):
+        logger.info("Re-enabling all policies on %s", self.repo_name)
+        set_all_policies_enabled(self.admin_session, True, self.repo_name)
+        wait_for_hdfs_policy_propagation()
+
+    def create_hdfs_policy(
+        self,
+        policy_name,
+        path_values,
+        perm_map_list,
+        description="",
+        is_recursive=False,
+    ):
+        payload = build_hdfs_policy_payload(
+            policy_name=policy_name,
+            path_values=path_values,
+            perm_map_list=perm_map_list,
+            description=description,
+            is_recursive=is_recursive,
+            service_name=self.repo_name,
+        )
+        policy_id = create_hdfs_policy(self.admin_session, payload)
+        self.policy_ids.append(policy_id)
+        logger.info("Created HDFS policy id=%s name=%s", policy_id, policy_name)
+        return policy_id
+
+    def create_demo_data_dir(self):
+        """Recreate the data path with mode 000 — Ranger grants access, not POSIX."""
+        logger.info(
+            "Recreating %s with mode 000 — Ranger grants access, not POSIX",
+            self.demo_data,
+        )
+        run_hdfs_dfs(
+            HDFS_SERVICE_USER,
+            "-rm -r -f " + self.demo_data,
+            service_user=True,
+        )
+        run_hdfs_dfs(
+            HDFS_SERVICE_USER,
+            "-mkdir -p " + self.demo_data,
+            service_user=True,
+        )
+        run_hdfs_dfs(
+            HDFS_SERVICE_USER,
+            "-chmod -R 000 " + self.demo_data,
+            service_user=True,
+        )
+        wait_for_hdfs_policy_propagation()
+
+    def cleanup_paths(self, paths):
+        if paths:
+            logger.info("Cleaning up HDFS paths: %s", paths)
+            cleanup_hdfs_paths(paths)
+
+    def delete_created_policies(self):
+        if self.policy_ids:
+            delete_policies_by_id(self.admin_session, self.policy_ids)
+            self.policy_ids = []
+
+
+class HdfsPluginTest:
+    """One HDFS enforcement scenario: log id, dfs command, verify output, optional audit."""
+
+    STDERR_CONTAINS = "stderr_contains"
+    STDOUT_CONTAINS = "stdout_contains"
+    STDERR_NOT_CONTAINS = "stderr_not_contains"
+    STDOUT_NOT_CONTAINS = "stdout_not_contains"
+
+    def __init__(
+        self,
+        test_id,
+        test_case,
+        hdfs_cmd=None,
+        req_user=None,
+        *,
+        verify_criteria=STDERR_NOT_CONTAINS,
+        verify_str=None,
+        new_audit_log_must_exist=True,
+        audit_log_filter=None,
+        verifyCriteria=None,
+        verifyStr=None,
+        newAuditLogMustExist=None,
+        auditLogFilter=None,
+        hdfsCmd=None,
+        reqUser=None,
+    ):
+        self.test_id = test_id
+        self.test_case = test_case
+        if hdfsCmd is not None:
+            self.hdfs_cmd = hdfsCmd
+        elif hdfs_cmd is not None:
+            self.hdfs_cmd = hdfs_cmd
+        else:
+            raise ValueError("Provide hdfs_cmd or hdfsCmd")
+        self.req_user = reqUser if reqUser is not None else req_user
+        if self.req_user is None:
+            raise ValueError("Provide req_user or reqUser")
+
+        self.verify_criteria = (
+            verifyCriteria if verifyCriteria is not None else verify_criteria
+        )
+        self.verify_str = (
+            verifyStr
+            if verifyStr is not None
+            else (verify_str if verify_str is not None else HDFS_AUTHZ_DENIED_SUBSTR)
+        )
+        self.new_audit_log_must_exist = (
+            newAuditLogMustExist
+            if newAuditLogMustExist is not None
+            else new_audit_log_must_exist
+        )
+        self.audit_log_filter = (
+            auditLogFilter if auditLogFilter is not None else audit_log_filter
+        )
+
+    def execute(self):
+        log_testcase_begin(plugin_enforcement_logger, self.test_id)
+
+        verify_contains = None
+        verify_not_contains = None
+        if self.verify_criteria in (
+            self.STDERR_CONTAINS,
+            self.STDOUT_CONTAINS,
+        ):
+            verify_contains = self.verify_str
+        elif self.verify_criteria in (
+            self.STDERR_NOT_CONTAINS,
+            self.STDOUT_NOT_CONTAINS,
+        ):
+            verify_not_contains = self.verify_str
+        else:
+            raise ValueError("Unsupported verify_criteria: " + str(self.verify_criteria))
+
+        admin_session = getattr(self.test_case, "admin_session", None)
+        repo_name = getattr(self.test_case, "repo_name", HDFS_SERVICE_NAME)
+        audit_filter = normalize_audit_log_filter(self.audit_log_filter)
+
+        execute_hdfs_test(
+            self.hdfs_cmd,
+            self.req_user,
+            admin_session=admin_session,
+            verify_output_contains=verify_contains,
+            verify_output_not_contains=verify_not_contains,
+            audit_filter=audit_filter,
+            expect_audit_event=self.new_audit_log_must_exist,
+            repo_name=repo_name,
+        )

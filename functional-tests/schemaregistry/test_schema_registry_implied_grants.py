@@ -32,7 +32,8 @@ import time
 
 import pytest
 
-from ranger_test_utils.hive_utils import delete_policies_by_id, list_policies_for_service
+from ranger_test_utils.hive_utils import list_policies_for_service
+from ranger_test_utils.utils import delete_policies_by_id
 from ranger_test_utils.schema_registry_utils import (
     ALLOW,
     DENY,
