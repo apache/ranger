@@ -27,10 +27,12 @@ import org.apache.ranger.plugin.policyengine.RangerAccessRequestImpl;
 import org.apache.ranger.plugin.policyengine.RangerAccessResource;
 import org.apache.ranger.plugin.policyengine.RangerRequestScriptEvaluator;
 import org.apache.ranger.plugin.policyresourcematcher.RangerPolicyResourceMatcher;
+import org.apache.ranger.plugin.util.NashornScriptEngineCreator;
 import org.apache.ranger.plugin.util.RangerAccessRequestUtil;
 import org.apache.ranger.plugin.util.RangerUserStore;
 import org.apache.ranger.plugin.util.ScriptEngineUtil;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 import org.junit.jupiter.api.Assertions;
 
@@ -454,6 +456,24 @@ public class RangerRequestScriptEvaluatorTest {
     }
 
     @Test
+    public void testLoadIsBlocked() {
+        Assume.assumeTrue("Nashorn is required", nashornPresent());
+
+        ScriptEngine engine = new NashornScriptEngineCreator().getScriptEngine(null);
+
+        Assume.assumeNotNull(engine);
+
+        RangerAccessRequest          request   = createRequest("test-user", Collections.emptySet(), Collections.emptySet(), Collections.emptyList());
+        RangerRequestScriptEvaluator evaluator = new RangerRequestScriptEvaluator(request, engine, false);
+
+        // Nashorn exposes load until the preamble replaces it with null.
+        Assert.assertEquals("load must not stay callable", "object", evaluator.evaluateScript("typeof load"));
+        Assert.assertEquals("loadWithNewGlobal must not stay callable", "object", evaluator.evaluateScript("typeof loadWithNewGlobal"));
+        Assert.assertEquals("a true condition still matches", Boolean.TRUE, evaluator.evaluateConditionScript("true"));
+        Assert.assertEquals("a false condition still does not match", Boolean.FALSE, evaluator.evaluateConditionScript("false"));
+    }
+
+    @Test
     public void testIsTimeMacros() {
         RangerAccessRequest          request   = createRequest("test-user", Collections.emptySet(), Collections.emptySet(), Collections.emptyList());
         RangerRequestScriptEvaluator evaluator = new RangerRequestScriptEvaluator(request, scriptEngine, false);
@@ -628,6 +648,16 @@ public class RangerRequestScriptEvaluatorTest {
 
     private static String tempFilePath(String tag, long nonce) {
         return new File(System.getProperty("java.io.tmpdir"), "ranger_test_" + tag + "_" + nonce).getAbsolutePath();
+    }
+
+    private static boolean nashornPresent() {
+        try {
+            Class.forName("jdk.nashorn.api.scripting.NashornScriptEngineFactory");
+
+            return true;
+        } catch (ClassNotFoundException excp) {
+            return false;
+        }
     }
 
     RangerAccessRequest createRequest(String userName, String attributes) {

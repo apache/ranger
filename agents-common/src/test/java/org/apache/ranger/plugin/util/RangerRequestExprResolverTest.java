@@ -26,6 +26,7 @@ import org.apache.ranger.plugin.policyengine.RangerAccessRequestImpl;
 import org.apache.ranger.plugin.policyengine.RangerAccessResource;
 import org.apache.ranger.plugin.policyresourcematcher.RangerPolicyResourceMatcher;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 import org.mockito.MockedStatic;
 
@@ -162,6 +163,32 @@ public class RangerRequestExprResolverTest {
         }
     }
 
+    @Test
+    public void testRowFilterBlocksLoad() {
+        Assume.assumeTrue("Nashorn is required", nashornPresent());
+
+        ScriptEngine engine = ScriptEngineUtil.createScriptEngine(null);
+
+        Assume.assumeNotNull(engine);
+        Assume.assumeTrue("Nashorn engine is required", engine.getFactory().getEngineName().toLowerCase(Locale.ROOT).contains("nashorn"));
+
+        RangerAccessRequest       request      = createRequest(null);
+        RangerRequestExprResolver loadResolver = new RangerRequestExprResolver("marker=${{typeof load}}", null);
+        RangerRequestExprResolver trueResolver = new RangerRequestExprResolver("ok=${{true}}", null);
+
+        Assert.assertEquals("row-filter load must not stay callable", "marker=object", loadResolver.resolveExpressions(request));
+        Assert.assertEquals("a true row-filter expression still resolves", "ok=true", trueResolver.resolveExpressions(request));
+    }
+
+    private static boolean nashornPresent() {
+        try {
+            Class.forName("jdk.nashorn.api.scripting.NashornScriptEngineFactory");
+
+            return true;
+        } catch (ClassNotFoundException excp) {
+            return false;
+        }
+    }
 
     RangerAccessRequest createRequest(List<String> resourceTags) {
         RangerAccessResource resource = mock(RangerAccessResource.class);

@@ -34,8 +34,9 @@ public class ScriptEngineUtil {
     /**
      * Evaluated before a policy-condition or row-filter script, on the same bindings as that script.
      * Supplements the engine from {@link NashornScriptEngineCreator} or {@link GraalScriptEngineCreator}.
+     * load is cleared the same way as loadWithNewGlobal. ClassFilter does not stop a call to a function the script already holds.
      */
-    public static final String SCRIPT_SAFE_PREEXEC = "Object.defineProperty(this,'engine',{value:null,writable:false});Object.defineProperty(this,'context',{value:null,writable:false});Object.defineProperty(this,'__noSuchProperty__',{value:null,writable:false});Object.defineProperty(this,'loadWithNewGlobal',{value:null,writable:false});exit=null;quit=null;";
+    public static final String SCRIPT_SAFE_PREEXEC = "Object.defineProperty(this,'engine',{value:null,writable:false});Object.defineProperty(this,'context',{value:null,writable:false});Object.defineProperty(this,'__noSuchProperty__',{value:null,writable:false});Object.defineProperty(this,'loadWithNewGlobal',{value:null,writable:false});Object.defineProperty(this,'load',{value:null,writable:false});exit=null;quit=null;";
 
     private static final String   SCRIPT_ENGINE_CREATOR_NASHHORN = "org.apache.ranger.plugin.util.NashornScriptEngineCreator";
     private static final String   SCRIPT_ENGINE_CREATOR_GRAAL    = "org.apache.ranger.plugin.util.GraalScriptEngineCreator";
