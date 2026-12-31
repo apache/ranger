@@ -685,26 +685,10 @@ public class ServiceREST {
                 service.setDisplayName(service.getDisplayName().trim());
             }
 
-            UserSessionBase session      = ContextUtil.getCurrentUserSession();
-            XXServiceDef    xxServiceDef = daoManager.getXXServiceDef().findByName(service.getType());
+            XXServiceDef xxServiceDef = daoManager.getXXServiceDef().findByName(service.getType());
 
-            if (session != null && !session.isSpnegoEnabled()) {
-                bizUtil.hasAdminPermissions("Services");
-
-                // TODO: As of now we are allowing SYS_ADMIN to create all the
-                // services including KMS
-                bizUtil.hasKMSPermissions("Service", xxServiceDef.getImplclassname());
-            }
-
-            if (session != null && session.isSpnegoEnabled()) {
-                if (session.isKeyAdmin() && !EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME.equals(xxServiceDef.getImplclassname())) {
-                    throw restErrorUtil.createRESTException("KeyAdmin can create/update/delete only KMS ", MessageEnums.OPER_NO_PERMISSION);
-                }
-
-                if ((!session.isKeyAdmin() && !session.isUserAdmin()) && EmbeddedServiceDefsUtil.KMS_IMPL_CLASS_NAME.equals(xxServiceDef.getImplclassname())) {
-                    throw restErrorUtil.createRESTException("User cannot create/update/delete KMS Service", MessageEnums.OPER_NO_PERMISSION);
-                }
-            }
+            bizUtil.hasAdminPermissions("Services");
+            bizUtil.hasKMSPermissions("Service", xxServiceDef.getImplclassname());
 
             bizUtil.blockAuditorRoleUser();
 
