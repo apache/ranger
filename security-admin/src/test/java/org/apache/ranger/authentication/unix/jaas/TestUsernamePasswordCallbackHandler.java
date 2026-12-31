@@ -34,7 +34,6 @@ import java.lang.reflect.Field;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -46,11 +45,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @TestMethodOrder(MethodOrderer.MethodName.class)
 public class TestUsernamePasswordCallbackHandler {
     @Test
-    public void test01_handle_name_only_constructorBug_setsNullName() throws IOException, UnsupportedCallbackException {
+    public void test01_handle_setsNameFromConstructor() throws IOException, UnsupportedCallbackException {
         UsernamePasswordCallbackHandler handler      = new UsernamePasswordCallbackHandler("alice", "secret");
         NameCallback                    nameCallback = new NameCallback("User:");
         handler.handle(new Callback[] {nameCallback});
-        assertNull(nameCallback.getName());
+        assertEquals("alice", nameCallback.getName());
     }
 
     @Test
@@ -64,11 +63,11 @@ public class TestUsernamePasswordCallbackHandler {
     public void test03_handle_setsNameAndPassword_whenFieldsInjected() throws Exception {
         UsernamePasswordCallbackHandler handler = new UsernamePasswordCallbackHandler(null, null);
 
-        Field userField = UsernamePasswordCallbackHandler.class.getDeclaredField("user");
+        Field userField = UsernamePasswordCallbackHandler.class.getDeclaredField("_user");
         userField.setAccessible(true);
         userField.set(handler, "bob");
 
-        Field pwdField = UsernamePasswordCallbackHandler.class.getDeclaredField("password");
+        Field pwdField = UsernamePasswordCallbackHandler.class.getDeclaredField("_password");
         pwdField.setAccessible(true);
         pwdField.set(handler, "p@ss");
 

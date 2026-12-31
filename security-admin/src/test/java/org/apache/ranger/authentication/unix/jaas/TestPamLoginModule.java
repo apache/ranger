@@ -65,7 +65,7 @@ public class TestPamLoginModule {
         Subject             subject = new Subject();
         Map<String, Object> opts    = new HashMap<>();
         m.initialize(subject, creds("alice", "secret"), new HashMap<>(), opts);
-        setField(m, "options", new HashMap<>());
+        setField(m, "_options", new HashMap<>());
         assertThrows(LoginException.class, m::login);
     }
 
@@ -82,11 +82,11 @@ public class TestPamLoginModule {
         Mockito.when(user.getGID()).thenReturn(0);
         Mockito.when(user.getGroups()).thenReturn(Collections.emptySet());
 
-        setField(m, "subject", subject);
-        setField(m, "authSucceeded", true);
-        setField(m, "principal", new PamPrincipal(user));
-        setField(m, "pam", Mockito.mock(PAM.class));
-        setField(m, "passwordChar", new char[] {'x'});
+        setField(m, "_subject", subject);
+        setField(m, "_authSucceeded", true);
+        setField(m, "_principal", new PamPrincipal(user));
+        setField(m, "_pam", Mockito.mock(PAM.class));
+        setField(m, "_passwordchar", new char[] {'x'});
 
         assertTrue(m.commit());
         Set<Principal> principals = subject.getPrincipals();
@@ -105,15 +105,15 @@ public class TestPamLoginModule {
         CallbackHandler cb = creds("alice", "bad");
         m.initialize(subject, cb, new HashMap<>(), opts);
 
-        setField(m, "subject", subject);
-        setField(m, "callbackHandler", cb);
-        setField(m, "options", opts);
+        setField(m, "_subject", subject);
+        setField(m, "_callbackHandler", cb);
+        setField(m, "_options", opts);
 
         PAM mockPam = Mockito.mock(PAM.class);
         Mockito.when(mockPam.authenticate(Mockito.eq("alice"), Mockito.eq("bad")))
                 .thenThrow(new PAMException("Authentication failed"));
 
-        setField(m, "pam", mockPam);
+        setField(m, "_pam", mockPam);
 
         Method obtainUserAndPassword = PamLoginModule.class.getDeclaredMethod("obtainUserAndPassword");
         obtainUserAndPassword.setAccessible(true);
@@ -132,27 +132,27 @@ public class TestPamLoginModule {
         opts.put(PamLoginModule.SERVICE_KEY, "sshd");
         CallbackHandler cb = creds("u", "p");
         m.initialize(subject, cb, new HashMap<>(), opts);
-        setField(m, "options", opts);
-        setField(m, "subject", subject);
-        setField(m, "callbackHandler", cb);
+        setField(m, "_options", opts);
+        setField(m, "_subject", subject);
+        setField(m, "_callbackHandler", cb);
         assertFalse(m.abort());
     }
 
     @Test
     public void test05_abort_afterSuccess_cleansUpAndReturnsTrue() throws Exception {
         PamLoginModule m = new PamLoginModule();
-        setField(m, "authSucceeded", true);
+        setField(m, "_authSucceeded", true);
         PAM pam = Mockito.mock(PAM.class);
-        setField(m, "pam", pam);
-        setField(m, "passwordChar", new char[] {'x'});
+        setField(m, "_pam", pam);
+        setField(m, "_passwordchar", new char[] {'x'});
         assertTrue(m.abort());
     }
 
     @Test
     public void test06_commit_returnsFalse_whenAuthNotSucceeded() throws Exception {
         PamLoginModule m = new PamLoginModule();
-        setField(m, "authSucceeded", false);
-        setField(m, "subject", new Subject());
+        setField(m, "_authSucceeded", false);
+        setField(m, "_subject", new Subject());
         assertFalse(m.commit());
     }
 
@@ -161,12 +161,12 @@ public class TestPamLoginModule {
         PamLoginModule m       = new PamLoginModule();
         Subject        subject = new Subject();
         subject.setReadOnly();
-        setField(m, "subject", subject);
-        setField(m, "authSucceeded", true);
-        setField(m, "principal", new PamPrincipal(Mockito.mock(UnixUser.class)));
+        setField(m, "_subject", subject);
+        setField(m, "_authSucceeded", true);
+        setField(m, "_principal", new PamPrincipal(Mockito.mock(UnixUser.class)));
         PAM pam = Mockito.mock(PAM.class);
-        setField(m, "pam", pam);
-        setField(m, "passwordChar", new char[] {'p'});
+        setField(m, "_pam", pam);
+        setField(m, "_passwordchar", new char[] {'p'});
         assertThrows(LoginException.class, m::commit);
         Mockito.verify(pam).dispose();
     }
@@ -174,7 +174,7 @@ public class TestPamLoginModule {
     @Test
     public void test08_obtainUserAndPassword_noCallbackHandler_throws() throws Exception {
         PamLoginModule m = new PamLoginModule();
-        setField(m, "callbackHandler", null);
+        setField(m, "_callbackHandler", null);
         Method method = PamLoginModule.class.getDeclaredMethod("obtainUserAndPassword");
         method.setAccessible(true);
         assertThrows(LoginException.class, () -> invokeAndRethrowLoginException(m, method));
@@ -189,7 +189,7 @@ public class TestPamLoginModule {
                 throw new java.io.IOException("boom");
             }
         };
-        setField(m, "callbackHandler", cb);
+        setField(m, "_callbackHandler", cb);
         Method method = PamLoginModule.class.getDeclaredMethod("obtainUserAndPassword");
         method.setAccessible(true);
         assertThrows(LoginException.class, () -> invokeAndRethrowLoginException(m, method));
@@ -198,8 +198,8 @@ public class TestPamLoginModule {
     @Test
     public void test10_performLogin_withNullPassword_throwsFailedLogin() throws Exception {
         PamLoginModule m = new PamLoginModule();
-        setField(m, "username", "alice");
-        setField(m, "pam", Mockito.mock(PAM.class));
+        setField(m, "_username", "alice");
+        setField(m, "_pam", Mockito.mock(PAM.class));
         Method method = PamLoginModule.class.getDeclaredMethod("performLogin");
         method.setAccessible(true);
         assertThrows(FailedLoginException.class, () -> invokeAndRethrowLoginException(m, method));
@@ -208,22 +208,22 @@ public class TestPamLoginModule {
     @Test
     public void test11_performLogin_success_setsPrincipalAndAuthSucceeded() throws Exception {
         PamLoginModule m = new PamLoginModule();
-        setField(m, "username", "alice");
-        setField(m, "passwordChar", new char[] {'s'});
+        setField(m, "_username", "alice");
+        setField(m, "_passwordchar", new char[] {'s'});
         PAM      pam  = Mockito.mock(PAM.class);
         UnixUser user = Mockito.mock(UnixUser.class);
         Mockito.when(user.getUserName()).thenReturn("alice");
         Mockito.when(pam.authenticate("alice", "s")).thenReturn(user);
-        setField(m, "pam", pam);
+        setField(m, "_pam", pam);
 
         Method method = PamLoginModule.class.getDeclaredMethod("performLogin");
         method.setAccessible(true);
         assertTrue(invokeAndReturnBoolean(m, method));
-        Object principal = getField(m, "principal");
+        Object principal = getField(m, "_principal");
         assertNotNull(principal);
         assertTrue(principal instanceof PamPrincipal);
         assertEquals("alice", ((PamPrincipal) principal).getName());
-        assertTrue((Boolean) getField(m, "authSucceeded"));
+        assertTrue((Boolean) getField(m, "_authSucceeded"));
     }
 
     @Test
@@ -231,11 +231,11 @@ public class TestPamLoginModule {
         PamLoginModule m       = new PamLoginModule();
         Subject        subject = new Subject();
         subject.setReadOnly();
-        setField(m, "subject", subject);
-        setField(m, "principal", new PamPrincipal(Mockito.mock(UnixUser.class)));
+        setField(m, "_subject", subject);
+        setField(m, "_principal", new PamPrincipal(Mockito.mock(UnixUser.class)));
         PAM pam = Mockito.mock(PAM.class);
-        setField(m, "pam", pam);
-        setField(m, "passwordChar", new char[] {'p'});
+        setField(m, "_pam", pam);
+        setField(m, "_passwordchar", new char[] {'p'});
         assertThrows(LoginException.class, m::logout);
         Mockito.verify(pam).dispose();
     }
