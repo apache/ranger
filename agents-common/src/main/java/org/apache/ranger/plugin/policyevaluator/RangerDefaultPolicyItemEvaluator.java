@@ -91,7 +91,7 @@ public class RangerDefaultPolicyItemEvaluator extends RangerAbstractPolicyItemEv
                         boolean isAccessTypeMatched = false;
 
                         for (RangerPolicy.RangerPolicyItemAccess access : withImpliedGrants.getAccesses()) {
-                            if (access.getIsAllowed() && StringUtils.equalsIgnoreCase(access.getType(), request.getAccessType())) {
+                            if (access.getIsAllowed() && StringUtils.equals(access.getType(), request.getAccessType())) {
                                 isAccessTypeMatched = true;
                                 break;
                             }
@@ -167,7 +167,7 @@ public class RangerDefaultPolicyItemEvaluator extends RangerAbstractPolicyItemEv
                             ret = true;
 
                             break;
-                        } else if (StringUtils.equalsIgnoreCase(itemAccess.getType(), accessType)) {
+                        } else if (StringUtils.equals(itemAccess.getType(), accessType)) {
                             ret = true;
 
                             break;
