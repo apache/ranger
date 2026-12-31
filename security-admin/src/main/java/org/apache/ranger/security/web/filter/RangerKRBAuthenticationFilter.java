@@ -29,12 +29,12 @@ import org.apache.hadoop.security.authentication.server.AuthenticationToken;
 import org.apache.hadoop.security.authentication.util.KerberosName;
 import org.apache.hadoop.security.authorize.AuthorizationException;
 import org.apache.hadoop.security.authorize.ProxyUsers;
-import org.apache.hadoop.util.HttpExceptionUtils;
 import org.apache.ranger.biz.SessionMgr;
 import org.apache.ranger.biz.UserMgr;
 import org.apache.ranger.common.PropertiesUtil;
 import org.apache.ranger.common.RESTErrorUtil;
 import org.apache.ranger.common.RangerConstants;
+import org.apache.ranger.plugin.util.JsonUtilsV2;
 import org.apache.ranger.util.RestUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,6 +70,7 @@ import javax.servlet.http.HttpSession;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Writer;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -590,7 +591,7 @@ public class RangerKRBAuthenticationFilter extends RangerKrbFilter {
                             try {
                                 ProxyUsers.authorize(ugi, request.getRemoteAddr());
                             } catch (AuthorizationException ex) {
-                                HttpExceptionUtils.createServletExceptionResponse(response, 403, ex);
+                                writeServletExceptionResponse(response, HttpServletResponse.SC_FORBIDDEN, ex);
 
                                 if (LOG.isDebugEnabled()) {
                                     LOG.debug("Authentication exception: {}", ex.getMessage(), ex);
@@ -770,6 +771,16 @@ public class RangerKRBAuthenticationFilter extends RangerKrbFilter {
         }
 
         return authentication;
+    }
+
+    static void writeServletExceptionResponse(HttpServletResponse response, int status, Throwable ex) throws IOException {
+        response.setStatus(status);
+        response.setContentType("application/json");
+
+        Writer writer = response.getWriter();
+
+        writer.write(JsonUtilsV2.mapToJson(RESTErrorUtil.createRemoteExceptionMap(ex)));
+        writer.flush();
     }
 
     private List<GrantedAuthority> getAuthorities(String username) {
