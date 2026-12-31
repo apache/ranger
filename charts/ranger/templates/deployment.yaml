@@ -131,11 +131,16 @@ spec:
                 secretKeyRef:
                   name: {{ include "ranger.dbSecretName" . }}
                   key: DB_PASSWORD
+            {{- if or (eq .Values.database.flavor "POSTGRES") (ne .Values.database.setupMode "SeparateDBA") }}
+            # On Ranger 2.8 and 2.9, ranger.sh unconditionally appends db_root_password=${POSTGRES_PASSWORD}
+            # for all flavors, and setup.sh/dba_script.py read the last occurrence. Keep it set for POSTGRES,
+            # and for MYSQL unless setupMode is SeparateDBA (which skips dba_script.py).
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "ranger.dbSecretName" . }}
                   key: DB_PASSWORD
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

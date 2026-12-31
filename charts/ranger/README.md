@@ -88,8 +88,11 @@ release history.
 2. An init container fills in the database password from the Secret, and writes the file to an emptyDir volume.
    Password values are never written to the ConfigMap.
 3. The volume is mounted at `/home/ranger/scripts/ranger-admin-install.properties`. The image's `ranger.sh` copies
-   that file into place and runs `setup.sh` on first boot. It also appends `RANGER_DB_USER`, `RANGER_DB_PASSWORD`
-   and `POSTGRES_PASSWORD` from the environment, which the chart sets from the same Secret.
+   that file into place and runs `setup.sh` on first boot. It also unconditionally appends `db_root_password` from
+   `POSTGRES_PASSWORD`, plus `db_user`/`db_password` and initial user passwords from `RANGER_DB_USER` and
+   `RANGER_DB_PASSWORD`. Because `setup.sh` and `dba_script.py` use the last occurrence of each key, the chart sets
+   `RANGER_DB_*` for all flavors and sets `POSTGRES_PASSWORD` for `POSTGRES` and for `MYSQL` unless
+   `database.setupMode` is `SeparateDBA` (which skips `dba_script.py`).
 
 ## Admin password (important)
 

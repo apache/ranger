@@ -28,7 +28,8 @@ data:
   # Only $DB_PASSWORD is filled in when the pod starts, from the Secret. Everything else
   # is rendered here by Helm. On Ranger 2.8 and 2.9, ranger.sh also appends the DB
   # credentials and initial user passwords from RANGER_DB_USER, RANGER_DB_PASSWORD and
-  # POSTGRES_PASSWORD.
+  # POSTGRES_PASSWORD (the chart omits POSTGRES_PASSWORD only for MYSQL with SeparateDBA,
+  # which skips dba_script.py).
   install.properties.tpl: |
     PYTHON_COMMAND_INVOKER=python3
     RANGER_ADMIN_LOG_DIR=/var/log/ranger
