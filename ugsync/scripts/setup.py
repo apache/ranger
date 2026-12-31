@@ -433,21 +433,7 @@ def main():
         if (localLogFolderName != ugsyncLogFolderName):
             os.symlink(ugsyncLogFolderName, localLogFolderName)
 
-    enableUnixAuth = globalDict.get('ENABLE_UNIX_AUTH', 'false').lower() == 'true'
-    if enableUnixAuth:
-        mergeProps['ranger.usersync.unix.backend'] = 'passwd'
-        if (not 'ranger.usersync.keystore.file' in mergeProps):
-            mergeProps['ranger.usersync.keystore.file'] = defaultKSFileName
-
-        ksFileName = mergeProps['ranger.usersync.keystore.file']
-
-        if (not isfile(ksFileName)):
-            mergeProps['ranger.usersync.keystore.password'] = defaultKSPassword
-            createJavaKeystoreForSSL(ksFileName, defaultKSPassword)
-
-        if ('ranger.usersync.keystore.password' not in mergeProps):
-            mergeProps['ranger.usersync.keystore.password'] = defaultKSPassword
-    else:
+    if not mergeProps.get('ranger.usersync.unix.backend'):
         mergeProps['ranger.usersync.unix.backend'] = 'nss'
 
     fn = join(installTemplateDirName, templateFileName)

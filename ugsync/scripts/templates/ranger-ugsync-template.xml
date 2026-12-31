@@ -288,10 +288,6 @@
 		<value></value>
 	</property>
 	<property>
-		<name>ranger.usersync.unix.auth.enabled</name>
-		<value></value>
-	</property>
-	<property>
 		<name>ranger.usersync.unix.backend</name>
 		<value></value>
 	</property>
