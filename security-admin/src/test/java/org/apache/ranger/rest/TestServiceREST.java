@@ -5721,4 +5721,154 @@ public class TestServiceREST {
             serviceREST.importPoliciesFromFile(request, serviceMapStream, null, fileStream, fileDetail, false, null);
         }
     }
+
+    @Test
+    void testOpenGrantAndRevokeRejectUnprivilegedSessionNamingAnotherGrantor() throws Exception {
+        HttpServletRequest request     = Mockito.mock(HttpServletRequest.class);
+        String             serviceName = "HDFS_1";
+
+        Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
+        Mockito.doNothing().when(bizUtil).failUnauthenticatedIfNotAllowed();
+        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn("labuser");
+        Mockito.when(bizUtil.isAdmin()).thenReturn(false);
+        Mockito.when(svcStore.getServiceByName(serviceName)).thenReturn(new RangerService());
+        Mockito.when(bizUtil.isUserServiceAdmin(Mockito.any(RangerService.class), Mockito.eq("labuser"))).thenReturn(false);
+        Mockito.when(bizUtil.isUserAllowedForGrantRevoke(Mockito.any(RangerService.class), Mockito.eq("labuser"))).thenReturn(false);
+        mockValidateGrantRevokeRequest();
+        Mockito.when(restErrorUtil.createGrantRevokeRESTException(Mockito.anyString())).thenReturn(new WebApplicationException());
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.grantAccess(serviceName, createValidGrantRevokeRequest(), request));
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.revokeAccess(serviceName, createValidGrantRevokeRequest(), request));
+
+        Mockito.verify(restErrorUtil, Mockito.times(2)).createGrantRevokeRESTException("Invalid grant/revoke request - contains grantor or userOwner specification");
+        Mockito.verify(svcStore, Mockito.never()).createPolicy(Mockito.any());
+        Mockito.verify(svcStore, Mockito.never()).updatePolicy(Mockito.any());
+    }
+
+    @Test
+    void testOpenGrantAccessAllowsAdminSessionNamingAnotherGrantor() throws Exception {
+        HttpServletRequest request         = Mockito.mock(HttpServletRequest.class);
+        String             serviceName     = "HDFS_1";
+        GrantRevokeRequest grantRequestObj = createValidGrantRevokeRequest();
+        VXUser             grantorUser     = Mockito.mock(VXUser.class);
+
+        Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
+        Mockito.doNothing().when(bizUtil).failUnauthenticatedIfNotAllowed();
+        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn("admin");
+        Mockito.when(bizUtil.isAdmin()).thenReturn(true);
+        Mockito.when(svcStore.getServiceByName(Mockito.anyString())).thenReturn(Mockito.mock(RangerService.class));
+        Mockito.when(daoManager.getXXServiceDef().findServiceDefTypeByServiceName(Mockito.anyString())).thenReturn("hdfs");
+        Mockito.when(bizUtil.isUserRangerAdmin(Mockito.anyString())).thenReturn(true);
+        Mockito.when(grantorUser.getUserRoleList()).thenReturn(Collections.emptyList());
+        Mockito.when(xUserService.getXUserByUserName(Mockito.anyString())).thenReturn(grantorUser);
+        Mockito.when(userMgrGrantor.getRolesByLoginId(Mockito.anyString())).thenReturn(Arrays.asList("ROLE_SYS_ADMIN"));
+        mockValidateGrantRevokeRequest();
+        Mockito.when(xUserService.getXUserByUserName(Mockito.anyString())).thenReturn(grantorUser);
+
+        RESTResponse restResponse = serviceREST.grantAccess(serviceName, grantRequestObj, request);
+
+        Mockito.verify(svcStore, Mockito.times(1)).createPolicy(Mockito.any(RangerPolicy.class));
+        Assertions.assertNotNull(restResponse);
+        Assertions.assertEquals(RESTResponse.STATUS_SUCCESS, restResponse.getStatusCode());
+    }
+
+    @Test
+    void testOpenPolicyDownloadBlockedForUnprivilegedSession() throws Exception {
+        HttpServletRequest request          = Mockito.mock(HttpServletRequest.class);
+        String             serviceName      = "HDFS_1";
+
+        Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
+        Mockito.doNothing().when(bizUtil).failUnauthenticatedDownloadIfNotAllowed();
+        Mockito.when(bizUtil.blockAccess(Mockito.eq(serviceName), Mockito.anyString())).thenReturn(true);
+        Mockito.when(restErrorUtil.createRESTException(HttpServletResponse.SC_FORBIDDEN, "User doesn't have permission to download policy", true)).thenReturn(new WebApplicationException());
+
+        Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.getServicePoliciesIfUpdated(serviceName, 1L, 0L, "1", "", "", false, capabilityVector, request));
+
+        Mockito.verify(svcStore, Mockito.never()).getServicePoliciesIfUpdated(Mockito.anyString(), Mockito.anyLong(), Mockito.anyBoolean());
+        Mockito.verify(restErrorUtil).createRESTException(HttpServletResponse.SC_FORBIDDEN, "User doesn't have permission to download policy", true);
+    }
+
+    @Test
+    void testOpenGrantProceedsForSessionlessCaller() throws Exception {
+        HttpServletRequest request     = Mockito.mock(HttpServletRequest.class);
+        String             serviceName = "HDFS_1";
+
+        Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
+        Mockito.doNothing().when(bizUtil).failUnauthenticatedIfNotAllowed();
+        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn(null);
+        mockValidateGrantRevokeRequest();
+        Mockito.when(xUserService.getXUserByUserName(Mockito.anyString())).thenReturn(Mockito.mock(VXUser.class));
+        Mockito.when(svcStore.getServiceByName(Mockito.anyString())).thenReturn(Mockito.mock(RangerService.class));
+        Mockito.when(daoManager.getXXServiceDef().findServiceDefTypeByServiceName(Mockito.anyString())).thenReturn("hdfs");
+        Mockito.when(bizUtil.isUserRangerAdmin(Mockito.anyString())).thenReturn(true);
+        Mockito.when(userMgrGrantor.getRolesByLoginId(Mockito.anyString())).thenReturn(Collections.singletonList(RangerConstants.ROLE_SYS_ADMIN));
+
+        RESTResponse restResponse = serviceREST.grantAccess(serviceName, createValidGrantRevokeRequest(), request);
+
+        Mockito.verify(svcStore).createPolicy(Mockito.any(RangerPolicy.class));
+        Assertions.assertEquals(RESTResponse.STATUS_SUCCESS, restResponse.getStatusCode());
+    }
+
+    @Test
+    void testOpenPolicyDownloadProceedsForSessionlessCaller() throws Exception {
+        HttpServletRequest request         = Mockito.mock(HttpServletRequest.class);
+        String             serviceName     = "HDFS_1";
+        ServicePolicies    servicePolicies = servicePolicies();
+
+        Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
+        Mockito.doNothing().when(bizUtil).failUnauthenticatedDownloadIfNotAllowed();
+        Mockito.when(bizUtil.blockAccess(Mockito.anyString(), Mockito.anyString())).thenReturn(false);
+        Mockito.when(svcStore.getServicePoliciesIfUpdated(serviceName, 1L, true)).thenReturn(servicePolicies);
+
+        ServicePolicies result = serviceREST.getServicePoliciesIfUpdated(serviceName, 1L, 0L, "1", "", "", false, capabilityVector, request);
+
+        Assertions.assertSame(servicePolicies, result);
+        Mockito.verify(svcStore).getServicePoliciesIfUpdated(serviceName, 1L, true);
+    }
+
+    @Test
+    void testOpenGrantAllowsDelegatedAdminNamingSelf() throws Exception {
+        HttpServletRequest                     request          = Mockito.mock(HttpServletRequest.class);
+        String                                 serviceName      = "HDFS_1";
+        String                                 loginId          = "labuser";
+        GrantRevokeRequest                     grantRequest     = createValidGrantRevokeRequest();
+        VXUser                                 grantorUser      = Mockito.mock(VXUser.class);
+        RangerPolicyAdminCacheForEngineOptions policyAdminCache = Mockito.mock(RangerPolicyAdminCacheForEngineOptions.class);
+        RangerPolicyAdmin                      policyAdmin      = Mockito.mock(RangerPolicyAdmin.class);
+
+        grantRequest.setGrantor(loginId);
+        grantRequest.setOwnerUser(null);
+        grantRequest.setGrantorGroups(new HashSet<>(Collections.singleton("spoofed-group")));
+
+        Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
+        Mockito.doNothing().when(bizUtil).failUnauthenticatedIfNotAllowed();
+        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn(loginId);
+        Mockito.when(bizUtil.isAdmin()).thenReturn(false);
+        Mockito.when(bizUtil.isUserRangerAdmin(Mockito.anyString())).thenReturn(false);
+        Mockito.when(bizUtil.isUserServiceAdmin(Mockito.any(), Mockito.anyString())).thenReturn(false);
+        Mockito.when(bizUtil.isUserAllowedForGrantRevoke(Mockito.any(), Mockito.eq(loginId))).thenReturn(false);
+        Mockito.when(svcStore.getServiceByName(serviceName)).thenReturn(new RangerService());
+        Mockito.when(svcStore.isServiceAdminUser(serviceName, loginId)).thenReturn(false);
+        Mockito.when(daoManager.getXXServiceDef().findServiceDefTypeByServiceName(Mockito.anyString())).thenReturn("hdfs");
+        Mockito.when(userMgr.getGroupsForUser(loginId)).thenReturn(Collections.singleton("real-group"));
+        Mockito.when(userMgrGrantor.getRolesByLoginId(loginId)).thenReturn(Collections.singletonList(RangerConstants.ROLE_USER));
+        Mockito.when(grantorUser.getUserRoleList()).thenReturn(Collections.emptyList());
+        mockValidateGrantRevokeRequest();
+        Mockito.when(xUserService.getXUserByUserName(Mockito.anyString())).thenReturn(grantorUser);
+        Mockito.when(policyAdminCache.getServicePoliciesAdmin(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(policyAdmin);
+        Mockito.when(policyAdmin.isDelegatedAdminAccessAllowed(Mockito.any(), Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(policyAdmin.getRolesFromUserAndGroups(Mockito.anyString(), Mockito.any())).thenReturn(Collections.emptySet());
+        Mockito.when(policyAdmin.isDelegatedAdminAccessAllowedForModify(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(true);
+
+        try (MockedStatic<RangerPolicyAdminCacheForEngineOptions> cacheStatic = Mockito.mockStatic(RangerPolicyAdminCacheForEngineOptions.class)) {
+            cacheStatic.when(RangerPolicyAdminCacheForEngineOptions::getInstance).thenReturn(policyAdminCache);
+
+            RESTResponse restResponse = serviceREST.grantAccess(serviceName, grantRequest, request);
+
+            Assertions.assertEquals(RESTResponse.STATUS_SUCCESS, restResponse.getStatusCode());
+        }
+
+        Mockito.verify(svcStore).createPolicy(Mockito.any(RangerPolicy.class));
+        Assertions.assertEquals(Collections.singleton("real-group"), grantRequest.getGrantorGroups());
+    }
 }

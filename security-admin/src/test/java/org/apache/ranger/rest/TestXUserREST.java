@@ -2798,4 +2798,23 @@ public class TestXUserREST {
         VXLong cnt = xUserRest.countXAuditMaps(request);
         Assertions.assertEquals(7, cnt.getValue());
     }
+
+    @Test
+    public void testOpenUserStoreDownloadBlockedForUnprivilegedSession() throws Exception {
+        String             serviceName   = "testService";
+        HttpServletRequest request       = Mockito.mock(HttpServletRequest.class);
+        XXService          xService      = new XXService();
+
+        Mockito.doNothing().when(bizUtil).failUnauthenticatedDownloadIfNotAllowed();
+        Mockito.when(serviceUtil.isValidService(serviceName, request)).thenReturn(true);
+        Mockito.when(rangerDaoManager.getXXService()).thenReturn(xXServiceDao);
+        Mockito.when(xXServiceDao.findByName(serviceName)).thenReturn(xService);
+        Mockito.when(bizUtil.blockAccess(Mockito.eq(serviceName), Mockito.anyString())).thenReturn(true);
+        Mockito.when(restErrorUtil.createRESTException(HttpServletResponse.SC_FORBIDDEN, "User doesn't have permission to download UsersAndGroups", true)).thenReturn(new WebApplicationException());
+
+        assertThrows(WebApplicationException.class, () -> xUserRest.getRangerUserStoreIfUpdated(serviceName, -1L, 0L, "plugin1", "cluster1", "", request));
+
+        Mockito.verify(xUserMgr, Mockito.never()).getRangerUserStoreIfUpdated(Mockito.anyLong());
+        Mockito.verify(restErrorUtil).createRESTException(HttpServletResponse.SC_FORBIDDEN, "User doesn't have permission to download UsersAndGroups", true);
+    }
 }

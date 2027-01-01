@@ -2263,15 +2263,20 @@ public class ServiceREST {
                     perf = RangerPerfTracer.getPerfTracer(PERF_LOG, "ServiceREST.getServicePoliciesIfUpdated(serviceName=" + serviceName + ",lastKnownVersion=" + lastKnownVersion + ",lastActivationTime=" + lastActivationTime + ")");
                 }
 
-                ret = svcStore.getServicePoliciesIfUpdated(serviceName, lastKnownVersion, !supportsPolicyDeltas);
-
-                if (ret == null) {
-                    downloadedVersion = lastKnownVersion;
-                    httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
-                    logMsg            = "No change since last update";
+                if (bizUtil.blockAccess(serviceName, Allowed_User_List_For_Download)) {
+                    httpCode = HttpServletResponse.SC_FORBIDDEN;
+                    logMsg   = "User doesn't have permission to download policy";
                 } else {
-                    downloadedVersion = ret.getPolicyVersion();
-                    logMsg            = "Returning " + (ret.getPolicies() != null ? ret.getPolicies().size() : (ret.getPolicyDeltas() != null ? ret.getPolicyDeltas().size() : 0)) + " policies. Policy version=" + ret.getPolicyVersion();
+                    ret = svcStore.getServicePoliciesIfUpdated(serviceName, lastKnownVersion, !supportsPolicyDeltas);
+
+                    if (ret == null) {
+                        downloadedVersion = lastKnownVersion;
+                        httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
+                        logMsg            = "No change since last update";
+                    } else {
+                        downloadedVersion = ret.getPolicyVersion();
+                        logMsg            = "Returning " + (ret.getPolicies() != null ? ret.getPolicies().size() : (ret.getPolicyDeltas() != null ? ret.getPolicyDeltas().size() : 0)) + " policies. Policy version=" + ret.getPolicyVersion();
+                    }
                 }
             } catch (Throwable excp) {
                 LOG.error("getServicePoliciesIfUpdated({}, {}, {}) failed", serviceName, lastKnownVersion, lastActivationTime, excp);
@@ -4240,10 +4245,15 @@ public class ServiceREST {
     }
 
     /**
-     * Open API - caller is not authenticated against the grantor; the grantor is treated as specified in the request.
+     * Open API. A sessionless caller is the plugin path and may name the grantor. A logged-in caller
+     * may name another grantor only as a Ranger admin, service admin, or grant/revoke user.
      */
     private GrantRevokeContext authorizeOpenGrantRevoke(String serviceName, GrantRevokeRequest grantRevokeRequest) throws Exception {
-        validateGrantRevokeRequest(grantRevokeRequest, true, null);
+        String        loggedInUser      = bizUtil.getCurrentUserLoginId();
+        RangerService rangerService     = svcStore.getServiceByName(serviceName);
+        boolean       hasAdminPrivilege = loggedInUser == null || callerMayGrantForOthers(rangerService, loggedInUser);
+
+        validateGrantRevokeRequest(grantRevokeRequest, hasAdminPrivilege, loggedInUser);
 
         String               userName    = grantRevokeRequest.getGrantor();
         Set<String>          userGroups  = CollectionUtils.isNotEmpty(grantRevokeRequest.getGrantorGroups()) ? grantRevokeRequest.getGrantorGroups() : userMgr.getGroupsForUser(userName);
@@ -4260,11 +4270,22 @@ public class ServiceREST {
             throw restErrorUtil.generateRESTException(vXResponse);
         }
 
-        RangerService rangerService = svcStore.getServiceByName(serviceName);
-        String        zoneName      = getRangerAdminZoneName(serviceName, grantRevokeRequest);
-        boolean       isAllowed     = bizUtil.isUserRangerAdmin(userName) || bizUtil.isUserServiceAdmin(rangerService, userName) || hasAdminAccess(serviceName, zoneName, userName, userGroups, resource, accessTypes);
+        String  zoneName  = getRangerAdminZoneName(serviceName, grantRevokeRequest);
+        boolean isAllowed = bizUtil.isUserRangerAdmin(userName) || bizUtil.isUserServiceAdmin(rangerService, userName) || hasAdminAccess(serviceName, zoneName, userName, userGroups, resource, accessTypes);
 
         return new GrantRevokeContext(userName, zoneName, resource, isAllowed);
+    }
+
+    private boolean callerMayGrantForOthers(RangerService rangerService, String loggedInUser) {
+        if (bizUtil.isAdmin()) {
+            return true;
+        }
+
+        if (rangerService == null) {
+            return false;
+        }
+
+        return bizUtil.isUserServiceAdmin(rangerService, loggedInUser) || bizUtil.isUserAllowedForGrantRevoke(rangerService, loggedInUser);
     }
 
     /**

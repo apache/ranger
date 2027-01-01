@@ -45,6 +45,7 @@ import org.apache.ranger.entity.XXPermMap;
 import org.apache.ranger.entity.XXPortalUser;
 import org.apache.ranger.entity.XXResource;
 import org.apache.ranger.entity.XXService;
+import org.apache.ranger.entity.XXServiceConfigMap;
 import org.apache.ranger.entity.XXServiceDef;
 import org.apache.ranger.entity.XXTrxLogV2;
 import org.apache.ranger.entity.XXUser;
@@ -74,6 +75,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -578,6 +580,54 @@ public class RangerBizUtil {
         if (currentUserSession == null && !allowUnauthenticatedDownloadAccessInSecureEnvironment) {
             throw new Exception("Unauthenticated access not allowed");
         }
+    }
+
+    /**
+     * Open plugin downloads are for a sessionless caller. A logged-in caller may use them only as a
+     * Ranger admin, a service admin, a service-account user, or a user named in {@code allowedUsersConfig}.
+     * Returns false when there is no logged-in user, so the sessionless plugin path is never blocked and
+     * the service configs are not loaded for it.
+     */
+    public boolean blockAccess(String serviceName, String allowedUsersConfig) {
+        String loggedInUser = getCurrentUserLoginId();
+
+        if (loggedInUser == null || isAdmin()) {
+            return false;
+        }
+
+        RangerService rangerService = getServiceWithConfigs(serviceName);
+
+        if (rangerService == null) {
+            return true;
+        }
+
+        if (isUserServiceAdmin(rangerService, loggedInUser) || isServiceAccountUser(rangerService)) {
+            return false;
+        }
+
+        return !isUserAllowed(rangerService, allowedUsersConfig);
+    }
+
+    // Loads only the service configs (not the full service object) for the allowed-user checks.
+    private RangerService getServiceWithConfigs(String serviceName) {
+        XXService xService = daoManager.getXXService().findByName(serviceName);
+
+        if (xService == null) {
+            return null;
+        }
+
+        Map<String, String> configs = new HashMap<>();
+
+        for (XXServiceConfigMap configMap : daoManager.getXXServiceConfigMap().findByServiceId(xService.getId())) {
+            configs.put(configMap.getConfigkey(), configMap.getConfigvalue());
+        }
+
+        RangerService ret = new RangerService();
+
+        ret.setName(serviceName);
+        ret.setConfigs(configs);
+
+        return ret;
     }
 
     /**

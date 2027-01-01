@@ -1744,14 +1744,21 @@ public class GdsREST {
             boolean isValid = serviceUtil.isValidateHttpsAuthentication(serviceName, request);
 
             if (isValid) {
-                ret = gdsStore.getGdsInfoIfUpdated(serviceName, lastKnownVersion);
+                if (bizUtil.blockAccess(serviceName, ServiceREST.Allowed_User_List_For_Download)) {
+                    LOG.error("GdsREST.getServiceGdsInfoIfUpdated(serviceName={}) failed as User doesn't have permission to download GDS data", serviceName);
 
-                if (ret == null) {
-                    downloadedVersion = lastKnownVersion;
-                    httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
-                    logMsg            = "No change since last update";
+                    httpCode = HttpServletResponse.SC_FORBIDDEN;
+                    logMsg   = "User doesn't have permission to download GDS data";
                 } else {
-                    downloadedVersion = ret.getGdsVersion();
+                    ret = gdsStore.getGdsInfoIfUpdated(serviceName, lastKnownVersion);
+
+                    if (ret == null) {
+                        downloadedVersion = lastKnownVersion;
+                        httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
+                        logMsg            = "No change since last update";
+                    } else {
+                        downloadedVersion = ret.getGdsVersion();
+                    }
                 }
             }
         } catch (WebApplicationException webException) {

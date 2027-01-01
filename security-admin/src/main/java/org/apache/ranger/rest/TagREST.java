@@ -1262,15 +1262,22 @@ public class TagREST {
         try {
             bizUtil.failUnauthenticatedDownloadIfNotAllowed();
 
-            ret = tagStore.getServiceTagsIfUpdated(serviceName, lastKnownVersion, !supportsTagDeltas);
+            if (bizUtil.blockAccess(serviceName, Allowed_User_List_For_Tag_Download)) {
+                LOG.error("getServiceTagsIfUpdated({}, {}, {}) failed as User doesn't have permission to download tags", serviceName, lastKnownVersion, lastActivationTime);
 
-            if (ret == null) {
-                downloadedVersion = lastKnownVersion;
-                httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
-                logMsg            = "No change since last update";
+                httpCode = HttpServletResponse.SC_FORBIDDEN;
+                logMsg   = "User doesn't have permission to download tags";
             } else {
-                downloadedVersion = ret.getTagVersion();
-                logMsg            = "Returning " + (ret.getTags() != null ? ret.getTags().size() : 0) + " tags. Tag version=" + ret.getTagVersion();
+                ret = tagStore.getServiceTagsIfUpdated(serviceName, lastKnownVersion, !supportsTagDeltas);
+
+                if (ret == null) {
+                    downloadedVersion = lastKnownVersion;
+                    httpCode          = HttpServletResponse.SC_NOT_MODIFIED;
+                    logMsg            = "No change since last update";
+                } else {
+                    downloadedVersion = ret.getTagVersion();
+                    logMsg            = "Returning " + (ret.getTags() != null ? ret.getTags().size() : 0) + " tags. Tag version=" + ret.getTagVersion();
+                }
             }
         } catch (WebApplicationException webException) {
             httpCode = webException.getResponse().getStatus();
