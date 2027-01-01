@@ -2263,7 +2263,7 @@ public class ServiceREST {
                     perf = RangerPerfTracer.getPerfTracer(PERF_LOG, "ServiceREST.getServicePoliciesIfUpdated(serviceName=" + serviceName + ",lastKnownVersion=" + lastKnownVersion + ",lastActivationTime=" + lastActivationTime + ")");
                 }
 
-                if (bizUtil.getCurrentUserLoginId() != null && bizUtil.sessionBlocksOpenDownload(svcStore.getServiceByName(serviceName), Allowed_User_List_For_Download)) {
+                if (bizUtil.blockAccess(serviceName, Allowed_User_List_For_Download)) {
                     httpCode = HttpServletResponse.SC_FORBIDDEN;
                     logMsg   = "User doesn't have permission to download policy";
                 } else {

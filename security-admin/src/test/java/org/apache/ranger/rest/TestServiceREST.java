@@ -5776,14 +5776,10 @@ public class TestServiceREST {
     void testOpenPolicyDownloadBlockedForUnprivilegedSession() throws Exception {
         HttpServletRequest request          = Mockito.mock(HttpServletRequest.class);
         String             serviceName      = "HDFS_1";
-        RangerService      rangerService    = new RangerService();
 
-        rangerService.setName(serviceName);
         Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
         Mockito.doNothing().when(bizUtil).failUnauthenticatedDownloadIfNotAllowed();
-        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn("labuser");
-        Mockito.when(svcStore.getServiceByName(serviceName)).thenReturn(rangerService);
-        Mockito.when(bizUtil.sessionBlocksOpenDownload(Mockito.any(RangerService.class), Mockito.anyString())).thenReturn(true);
+        Mockito.when(bizUtil.blockAccess(Mockito.eq(serviceName), Mockito.anyString())).thenReturn(true);
         Mockito.when(restErrorUtil.createRESTException(HttpServletResponse.SC_FORBIDDEN, "User doesn't have permission to download policy", true)).thenReturn(new WebApplicationException());
 
         Assertions.assertThrows(WebApplicationException.class, () -> serviceREST.getServicePoliciesIfUpdated(serviceName, 1L, 0L, "1", "", "", false, capabilityVector, request));
@@ -5821,15 +5817,13 @@ public class TestServiceREST {
 
         Mockito.when(serviceUtil.isValidateHttpsAuthentication(serviceName, request)).thenReturn(true);
         Mockito.doNothing().when(bizUtil).failUnauthenticatedDownloadIfNotAllowed();
-        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn(null);
-        Mockito.when(bizUtil.sessionBlocksOpenDownload(Mockito.any(), Mockito.anyString())).thenReturn(true);
+        Mockito.when(bizUtil.blockAccess(Mockito.anyString(), Mockito.anyString())).thenReturn(false);
         Mockito.when(svcStore.getServicePoliciesIfUpdated(serviceName, 1L, true)).thenReturn(servicePolicies);
 
         ServicePolicies result = serviceREST.getServicePoliciesIfUpdated(serviceName, 1L, 0L, "1", "", "", false, capabilityVector, request);
 
         Assertions.assertSame(servicePolicies, result);
         Mockito.verify(svcStore).getServicePoliciesIfUpdated(serviceName, 1L, true);
-        Mockito.verify(svcStore, Mockito.never()).getServiceByName(Mockito.anyString());
     }
 
     @Test

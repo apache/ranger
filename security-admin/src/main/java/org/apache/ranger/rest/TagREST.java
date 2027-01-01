@@ -1262,7 +1262,7 @@ public class TagREST {
         try {
             bizUtil.failUnauthenticatedDownloadIfNotAllowed();
 
-            if (bizUtil.getCurrentUserLoginId() != null && bizUtil.sessionBlocksOpenDownload(svcStore.getServiceByName(serviceName), Allowed_User_List_For_Tag_Download)) {
+            if (bizUtil.blockAccess(serviceName, Allowed_User_List_For_Tag_Download)) {
                 LOG.error("getServiceTagsIfUpdated({}, {}, {}) failed as User doesn't have permission to download tags", serviceName, lastKnownVersion, lastActivationTime);
 
                 httpCode = HttpServletResponse.SC_FORBIDDEN;

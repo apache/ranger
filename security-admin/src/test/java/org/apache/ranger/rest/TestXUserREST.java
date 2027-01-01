@@ -2804,15 +2804,12 @@ public class TestXUserREST {
         String             serviceName   = "testService";
         HttpServletRequest request       = Mockito.mock(HttpServletRequest.class);
         XXService          xService      = new XXService();
-        RangerService      rangerService = new RangerService();
 
         Mockito.doNothing().when(bizUtil).failUnauthenticatedDownloadIfNotAllowed();
         Mockito.when(serviceUtil.isValidService(serviceName, request)).thenReturn(true);
         Mockito.when(rangerDaoManager.getXXService()).thenReturn(xXServiceDao);
         Mockito.when(xXServiceDao.findByName(serviceName)).thenReturn(xService);
-        Mockito.when(bizUtil.getCurrentUserLoginId()).thenReturn("labuser");
-        Mockito.when(svcStore.getServiceByName(serviceName)).thenReturn(rangerService);
-        Mockito.when(bizUtil.sessionBlocksOpenDownload(Mockito.any(RangerService.class), Mockito.anyString())).thenReturn(true);
+        Mockito.when(bizUtil.blockAccess(Mockito.eq(serviceName), Mockito.anyString())).thenReturn(true);
         Mockito.when(restErrorUtil.createRESTException(HttpServletResponse.SC_FORBIDDEN, "User doesn't have permission to download UsersAndGroups", true)).thenReturn(new WebApplicationException());
 
         assertThrows(WebApplicationException.class, () -> xUserRest.getRangerUserStoreIfUpdated(serviceName, -1L, 0L, "plugin1", "cluster1", "", request));

@@ -33,6 +33,8 @@ import org.apache.ranger.db.XXGroupDao;
 import org.apache.ranger.db.XXPermMapDao;
 import org.apache.ranger.db.XXPortalUserDao;
 import org.apache.ranger.db.XXResourceDao;
+import org.apache.ranger.db.XXServiceConfigMapDao;
+import org.apache.ranger.db.XXServiceDao;
 import org.apache.ranger.db.XXServiceDefDao;
 import org.apache.ranger.db.XXTrxLogV2Dao;
 import org.apache.ranger.db.XXUserDao;
@@ -42,6 +44,7 @@ import org.apache.ranger.entity.XXPermMap;
 import org.apache.ranger.entity.XXPortalUser;
 import org.apache.ranger.entity.XXResource;
 import org.apache.ranger.entity.XXService;
+import org.apache.ranger.entity.XXServiceConfigMap;
 import org.apache.ranger.entity.XXServiceDef;
 import org.apache.ranger.entity.XXTrxLogV2;
 import org.apache.ranger.entity.XXUser;
@@ -95,6 +98,10 @@ public class TestRangerBizUtil {
     RangerBizUtil rangerBizUtil = new RangerBizUtil();
     @Mock
     RangerDaoManager daoManager;
+    @Mock
+    XXServiceDao xServiceDao;
+    @Mock
+    XXServiceConfigMapDao xServiceConfigMapDao;
     @Mock
     StringUtil stringUtil;
     @Mock
@@ -1379,13 +1386,19 @@ public class TestRangerBizUtil {
     }
 
     @Test
-    public void testSessionBlocksOpenDownload() {
-        RangerService       service = new RangerService();
-        Map<String, String> configs = new HashMap<>();
+    public void testBlockAccess() {
+        String    serviceName = "testService";
+        XXService xService    = new XXService();
 
-        service.setConfigs(configs);
+        xService.setId(id);
 
-        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+        Mockito.when(daoManager.getXXService()).thenReturn(xServiceDao);
+        Mockito.when(xServiceDao.findByName(serviceName)).thenReturn(xService);
+        Mockito.when(daoManager.getXXServiceConfigMap()).thenReturn(xServiceConfigMapDao);
+        Mockito.when(xServiceConfigMapDao.findByServiceId(id)).thenReturn(Collections.emptyList());
+
+        // no logged-in user: never blocked, and the service configs are not loaded
+        Assertions.assertFalse(rangerBizUtil.blockAccess(serviceName, ServiceREST.Allowed_User_List_For_Download));
 
         XXPortalUser    portalUser = new XXPortalUser();
         UserSessionBase session    = RangerContextHolder.getSecurityContext().getUserSession();
@@ -1394,31 +1407,42 @@ public class TestRangerBizUtil {
         session.setXXPortalUser(portalUser);
         session.setUserAdmin(false);
 
-        Assertions.assertTrue(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
-        Assertions.assertTrue(rangerBizUtil.sessionBlocksOpenDownload(null, ServiceREST.Allowed_User_List_For_Download));
+        // unprivileged session, no matching config: blocked
+        Assertions.assertTrue(rangerBizUtil.blockAccess(serviceName, ServiceREST.Allowed_User_List_For_Download));
 
+        // unknown service: blocked
+        Mockito.when(xServiceDao.findByName("ghost")).thenReturn(null);
+        Assertions.assertTrue(rangerBizUtil.blockAccess("ghost", ServiceREST.Allowed_User_List_For_Download));
+
+        // admin: not blocked
         session.setUserAdmin(true);
-        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
-
+        Assertions.assertFalse(rangerBizUtil.blockAccess(serviceName, ServiceREST.Allowed_User_List_For_Download));
         session.setUserAdmin(false);
-        configs.put(ServiceREST.Allowed_User_List_For_Download, "labuser");
-        service.setConfigs(configs);
-        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
 
-        configs.clear();
-        configs.put(ServiceREST.Allowed_User_List_For_Grant_Revoke, "labuser");
-        service.setConfigs(configs);
-        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+        // user in the download-users list: not blocked
+        Mockito.when(xServiceConfigMapDao.findByServiceId(id)).thenReturn(Collections.singletonList(configMap(ServiceREST.Allowed_User_List_For_Download, "labuser")));
+        Assertions.assertFalse(rangerBizUtil.blockAccess(serviceName, ServiceREST.Allowed_User_List_For_Download));
 
-        configs.clear();
-        configs.put(ServiceDBStore.SERVICE_ADMIN_USERS, "labuser");
-        service.setConfigs(configs);
-        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+        // user only in the grant/revoke list: blocked, since grant/revoke no longer implies download
+        Mockito.when(xServiceConfigMapDao.findByServiceId(id)).thenReturn(Collections.singletonList(configMap(ServiceREST.Allowed_User_List_For_Grant_Revoke, "labuser")));
+        Assertions.assertTrue(rangerBizUtil.blockAccess(serviceName, ServiceREST.Allowed_User_List_For_Download));
 
-        configs.clear();
-        configs.put(ServiceDBStore.SERVICE_ACCOUNT_USERS, "labuser");
-        service.setConfigs(configs);
-        Assertions.assertFalse(rangerBizUtil.sessionBlocksOpenDownload(service, ServiceREST.Allowed_User_List_For_Download));
+        // service admin user: not blocked
+        Mockito.when(xServiceConfigMapDao.findByServiceId(id)).thenReturn(Collections.singletonList(configMap(ServiceDBStore.SERVICE_ADMIN_USERS, "labuser")));
+        Assertions.assertFalse(rangerBizUtil.blockAccess(serviceName, ServiceREST.Allowed_User_List_For_Download));
+
+        // service account user: not blocked
+        Mockito.when(xServiceConfigMapDao.findByServiceId(id)).thenReturn(Collections.singletonList(configMap(ServiceDBStore.SERVICE_ACCOUNT_USERS, "labuser")));
+        Assertions.assertFalse(rangerBizUtil.blockAccess(serviceName, ServiceREST.Allowed_User_List_For_Download));
+    }
+
+    private XXServiceConfigMap configMap(String configKey, String configValue) {
+        XXServiceConfigMap configMap = new XXServiceConfigMap();
+
+        configMap.setConfigkey(configKey);
+        configMap.setConfigvalue(configValue);
+
+        return configMap;
     }
 
     private void setField(String name, Object value) throws Exception {

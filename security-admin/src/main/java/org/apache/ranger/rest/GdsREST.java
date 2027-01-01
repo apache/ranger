@@ -1744,7 +1744,7 @@ public class GdsREST {
             boolean isValid = serviceUtil.isValidateHttpsAuthentication(serviceName, request);
 
             if (isValid) {
-                if (bizUtil.getCurrentUserLoginId() != null && bizUtil.sessionBlocksOpenDownload(serviceDBStore.getServiceByName(serviceName), ServiceREST.Allowed_User_List_For_Download)) {
+                if (bizUtil.blockAccess(serviceName, ServiceREST.Allowed_User_List_For_Download)) {
                     LOG.error("GdsREST.getServiceGdsInfoIfUpdated(serviceName={}) failed as User doesn't have permission to download GDS data", serviceName);
 
                     httpCode = HttpServletResponse.SC_FORBIDDEN;

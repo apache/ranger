@@ -1402,7 +1402,7 @@ public class XUserREST {
                 XXService xService = rangerDaoManager.getXXService().findByName(serviceName);
 
                 if (xService != null) {
-                    if (bizUtil.getCurrentUserLoginId() != null && bizUtil.sessionBlocksOpenDownload(svcStore.getServiceByName(serviceName), USERSTORE_DOWNLOAD_USERS)) {
+                    if (bizUtil.blockAccess(serviceName, USERSTORE_DOWNLOAD_USERS)) {
                         logger.error("getRangerUserStoreIfUpdated({}, {}) failed as User doesn't have permission to download UsersAndGroups", serviceName, lastKnownUserStoreVersion);
 
                         httpCode = HttpServletResponse.SC_FORBIDDEN;

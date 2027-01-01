@@ -1063,7 +1063,7 @@ public class RoleREST {
 
         if (isValid) {
             try {
-                if (bizUtil.getCurrentUserLoginId() != null && bizUtil.sessionBlocksOpenDownload(svcStore.getServiceByName(serviceName), POLICY_DOWNLOAD_USERS)) {
+                if (bizUtil.blockAccess(serviceName, POLICY_DOWNLOAD_USERS)) {
                     LOG.error("getRangerRolesIfUpdated({}, {}) failed as User doesn't have permission to UserGroupRoles", serviceName, lastKnownRoleVersion);
 
                     httpCode = HttpServletResponse.SC_FORBIDDEN;
