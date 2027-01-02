@@ -29,6 +29,7 @@ import org.apache.ranger.plugin.policyengine.RangerPolicyEngine;
 import org.apache.ranger.plugin.util.RangerAccessRequestUtil;
 
 import java.util.Date;
+import java.util.Locale;
 import java.util.Set;
 
 import static org.apache.ranger.authorization.hive.authorizer.RangerHiveAuditHandler.ACTION_TYPE_METADATA_OPERATION;
@@ -91,7 +92,7 @@ public class RangerHiveAccessRequest extends RangerAccessRequestImpl {
         if (accessType == HiveAccessType.USE) {
             this.setAccessType(RangerPolicyEngine.ANY_ACCESS);
         } else {
-            this.setAccessType(accessType.name().toLowerCase());
+            this.setAccessType(accessType.name().toLowerCase(Locale.ROOT));
         }
     }
 
